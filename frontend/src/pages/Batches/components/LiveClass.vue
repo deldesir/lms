@@ -1,5 +1,14 @@
 <template>
-	<div class="p-5">
+	<div class="flex flex-1 flex-col p-5">
+		<span class="sr-only" role="status">{{ loadingAnnouncement }}</span>
+		<CardGridSkeleton
+			v-if="isPending"
+			heading
+			:count="4"
+			:lines="3"
+			columns="@lg:grid-cols-2 @4xl:grid-cols-4"
+			:empty="needsProvider"
+		/>
 		<template v-if="liveClasses.data?.length">
 			<Alert
 				v-if="canManageClasses() && !hasProviderAccount()"
@@ -33,7 +42,7 @@
 		</template>
 		<div
 			v-if="liveClasses.data?.length"
-			class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-5"
+			class="grid grid-cols-1 @lg:grid-cols-2 @4xl:grid-cols-4 gap-5 mt-5"
 		>
 			<div
 				v-for="cls in liveClasses.data"
@@ -114,7 +123,7 @@
 					<Tooltip
 						v-else-if="hasClassEnded(cls)"
 						:text="__('This class has ended')"
-						side="right"
+						:side="inlineEndSide()"
 					>
 						<div class="flex items-center gap-x-2 text-ink-amber-5 w-fit">
 							<span class="lucide-info w-4 h-4" />
@@ -128,7 +137,6 @@
 		</div>
 		<EmptyStateLayout
 			v-else-if="liveClasses.data"
-			class="min-h-[60vh]"
 			name="Live Classes"
 			icon="lucide-laptop"
 			width="lg"
@@ -174,12 +182,15 @@ import {
 	Tooltip,
 	toast,
 } from 'frappe-ui'
+import { inlineEndSide } from '@/utils/textDirection'
 import { computed, inject, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { formatTime } from '@/utils/'
 import { openBatchForm } from '@/composables/useBatchForms'
 import LiveClassAttendance from '@/components/Modals/LiveClassAttendance.vue'
 import EmptyStateLayout from '@/components/Layouts/EmptyStateLayout.vue'
+import CardGridSkeleton from '@/components/Skeletons/CardGridSkeleton.vue'
+import { useLoadingAnnouncement } from '@/utils/a11y'
 import { safeUrl } from '@/utils/safeUrl'
 
 const user = inject('$user')
@@ -226,6 +237,13 @@ const liveClasses = createListResource({
 	auto: true,
 })
 
+const isPending = computed(() => liveClasses.list.loading && !liveClasses.data)
+
+const loadingAnnouncement = useLoadingAnnouncement(
+	() => isPending.value,
+	() => __('Classes loaded')
+)
+
 // A class is Failed once Google Calendar has refused its learners' invites on
 // every automatic retry; the hosts get a notification pointing here.
 const retryInvites = createResource({
@@ -236,6 +254,7 @@ const isRetrying = (cls) =>
 	retryInvites.loading && retryInvites.params?.live_class === cls.name
 
 const retryClassInvites = (cls) => {
+	if (retryInvites.loading) return
 	retryInvites.submit(
 		{ live_class: cls.name },
 		{
@@ -340,7 +359,7 @@ const canAccessClass = (cls) => {
 }
 
 const getClassStart = (cls) => {
-	return new Date(`${cls.date}T${cls.time}`)
+	return dayjs(`${cls.date}T${cls.time}`).toDate()
 }
 
 const getClassEnd = (cls) => {

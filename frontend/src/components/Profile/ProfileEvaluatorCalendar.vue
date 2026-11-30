@@ -118,6 +118,7 @@
 				:name="__('Google Calendar')"
 				icon="lucide-calendar-x-2"
 				width="lg"
+				compact
 				:title="calendarEmptyTitle"
 				:description="calendarEmptyDescription"
 			>
@@ -318,6 +319,7 @@ const updateCalendar = createResource({
 }) as Resource<Calendar>
 
 const setEnabled = async (on: boolean) => {
+	if (updateCalendar.loading) return
 	try {
 		let calendar = await updateCalendar.submit({
 			fieldname: 'enable',

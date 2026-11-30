@@ -3,17 +3,17 @@
 		:title="__('New Live Class')"
 		size="xl"
 		position="top"
+		:loading="loadingBatch"
+		:message="refusal"
 		@close="close"
 	>
+		<template #loading>
+			<span class="sr-only" role="status">{{ loadingAnnouncement }}</span>
+			<FormSkeleton :fields="6" :columns="2" box="h-[72.5px]" />
+		</template>
 		<template #default>
-			<div v-if="loadingBatch" class="p-4 text-base text-ink-gray-6">
-				{{ __('Loading...') }}
-			</div>
-			<div v-else-if="refusal" class="text-base text-ink-gray-6">
-				{{ refusal }}
-			</div>
-			<div v-else data-testid="live-class-fields" class="flex flex-col gap-4">
-				<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+			<div data-testid="live-class-fields" class="flex flex-col gap-4">
+				<div class="grid grid-cols-1 @2xl:grid-cols-2 gap-4">
 					<div class="space-y-4">
 						<FormControl
 							type="text"
@@ -92,20 +92,13 @@
 			</div>
 		</template>
 		<template #actions>
-			<div
-				v-if="!refusal && !loadingBatch"
-				class="flex items-center justify-end"
-			>
-				<HeaderButton
-					data-testid="live-class-save"
-					:label="__('Create')"
-					variant="solid"
-					:loading="
-						createLiveClass.loading || createGoogleMeetLiveClass.loading
-					"
-					@click="submitLiveClass()"
-				/>
-			</div>
+			<HeaderButton
+				data-testid="live-class-save"
+				:label="__('Create')"
+				variant="solid"
+				:loading="createLiveClass.loading || createGoogleMeetLiveClass.loading"
+				@click="submitLiveClass()"
+			/>
 		</template>
 	</FormShell>
 </template>
@@ -124,6 +117,8 @@ import { getTimezones, getUserTimezone, openSettings } from '@/utils/'
 import { canManageGoogleIntegrations } from '@/components/Settings/GoogleApi/googleApi'
 import { canManageGoogleMeet } from '@/components/Settings/GoogleMeet/googleMeet'
 import FormShell from '@/components/FormShell.vue'
+import FormSkeleton from '@/components/Skeletons/FormSkeleton.vue'
+import { useLoadingAnnouncement } from '@/utils/a11y'
 import HeaderButton from '@/components/HeaderButton.vue'
 import {
 	batchRouteLocation,
@@ -160,6 +155,11 @@ const { close } = useFormRoute(
 const batch = useBatchDetails(() => props.batchName)
 
 const loadingBatch = computed(() => !batch.data && batch.loading)
+
+const loadingAnnouncement = useLoadingAnnouncement(
+	() => loadingBatch.value,
+	() => ''
+)
 
 const conferencingProvider = computed(
 	() => batch.data?.conferencing_provider || null
@@ -228,15 +228,15 @@ const getTimezoneOptions = () => {
 const getRecordingOptions = () => {
 	return [
 		{
-			label: 'No Recording',
+			label: __('No Recording'),
 			value: 'No Recording',
 		},
 		{
-			label: 'Local',
+			label: __('Local'),
 			value: 'Local',
 		},
 		{
-			label: 'Cloud',
+			label: __('Cloud'),
 			value: 'Cloud',
 		},
 	]
@@ -277,6 +277,7 @@ const reloadLiveClassList = () => {
 
 const submitLiveClass = () => {
 	if (refusal.value) return
+	if (createLiveClass.loading || createGoogleMeetLiveClass.loading) return
 	const resource =
 		conferencingProvider.value === 'Google Meet'
 			? createGoogleMeetLiveClass

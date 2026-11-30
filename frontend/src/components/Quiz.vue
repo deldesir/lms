@@ -7,7 +7,7 @@
 		<AssessmentCardHeader icon="lucide-circle-help" :title="__('Quiz')" />
 		<div class="space-y-4 p-3.5">
 			<Skeleton class="h-5 w-1/3 rounded-4" />
-			<div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+			<div class="grid grid-cols-2 gap-2 @lg:grid-cols-4">
 				<Skeleton v-for="i in 4" :key="i" class="h-14 rounded-6" />
 			</div>
 			<div class="flex justify-end">
@@ -33,9 +33,11 @@
 					<template #prefix>
 						<span class="lucide-camera size-3" aria-hidden="true" />
 					</template>
-					{{ violationCount }} / {{ quiz.data.max_violations }}
 					{{
-						quiz.data.max_violations == 1 ? __('violation') : __('violations')
+						__('{0} / {1} violations').format(
+							violationCount,
+							quiz.data.max_violations
+						)
 					}}
 				</Badge>
 				<!-- After a submit the result says it beside Try again. -->
@@ -128,9 +130,9 @@
 						<li
 							v-for="(tip, index) in introTips"
 							:key="index"
-							class="flex gap-x-2 text-p-base text-ink-gray-7"
+							class="flex items-baseline gap-x-2 text-p-base text-ink-gray-7"
 						>
-							<span class="shrink-0 font-mono text-ink-gray-4">
+							<span class="shrink-0 tabular-nums text-ink-gray-4">
 								{{ index + 1 }}
 							</span>
 							<span>{{ tip }}</span>
@@ -191,7 +193,7 @@
 							!attemptsExhausted &&
 							!scheduleBlocked
 						"
-						class="-mx-3.5 -mt-3.5 grid border-b border-outline-gray-1 md:grid-cols-2 md:divide-x md:divide-outline-gray-1 rtl:divide-x-reverse"
+						class="-mx-3.5 -mt-3.5 grid border-b border-outline-gray-1 @2xl:grid-cols-2 @2xl:divide-x @2xl:divide-outline-gray-1 rtl:divide-x-reverse"
 					>
 						<!-- One band split by a divider, not two boxed cards: the quiz card
 						     is the only box. It is the first thing in this section whenever it
@@ -330,8 +332,11 @@
 								/>
 							</div>
 							<span class="shrink-0 text-sm text-ink-gray-6">
-								{{ question.marks }}
-								{{ question.marks == 1 ? __('Mark') : __('Marks') }}
+								{{
+									question.marks == 1
+										? __('1 mark')
+										: __('{0} marks').format(question.marks)
+								}}
 							</span>
 						</div>
 
@@ -496,6 +501,7 @@
 											questionDetails.data.type != 'Open Ended'
 										"
 										variant="solid"
+										:loading="answerCheck.loading"
 										@click="checkAnswer()"
 									>
 										<span>{{ __('Check') }}</span>
@@ -713,11 +719,7 @@
 		name="quiz"
 		:icon="noQuizAccess ? 'lucide-lock' : 'lucide-circle-alert'"
 		width="lg"
-		:title="
-			noQuizAccess
-				? __('You don\'t have access to this quiz')
-				: __('This quiz couldn\'t load')
-		"
+		:title="quizErrorTitle"
 		:description="
 			noQuizAccess
 				? __(
@@ -783,9 +785,9 @@
 						/>
 					</div>
 					<div class="flex justify-between text-xs">
-						<span class="text-ink-green-6 font-medium"
-							>{{ attemptedQuestions.length }} {{ __('attempted') }}</span
-						>
+						<span class="text-ink-green-6 font-medium">{{
+							__('{0} attempted').format(attemptedQuestions.length)
+						}}</span>
 						<span
 							:class="
 								questions.length - attemptedQuestions.length > 0
@@ -793,8 +795,11 @@
 									: 'text-ink-gray-6'
 							"
 						>
-							{{ questions.length - attemptedQuestions.length }}
-							{{ __('unattempted') }}
+							{{
+								__('{0} unattempted').format(
+									questions.length - attemptedQuestions.length
+								)
+							}}
 						</span>
 					</div>
 				</div>
@@ -866,9 +871,11 @@ import { violationLabel } from '@/utils/proctoring'
 import { useAssessmentSchedule } from '@/composables/useAssessmentSchedule'
 import { quizScheduleNotice } from '@/utils/quizSchedule'
 import { markLessonProgress } from '@/utils/markLessonProgress'
+import { submitResource } from '@/utils/resource'
 import ResponsiveListView from '@/components/ResponsiveListView.vue'
 import RichTextEditor from '@/components/RichTextEditor.vue'
 import router from '@/router'
+import { studentViewMode } from '@/composables/useStudentView'
 import QuizActivityLog from '@/components/Quiz/QuizActivityLog.vue'
 import ProctoringMonitor from '@/components/ProctoringMonitor.vue'
 import EmptyStateLayout from '@/components/Layouts/EmptyStateLayout.vue'
@@ -1079,7 +1086,13 @@ const summaryHeading = ref<HTMLElement | null>(null)
 const quiz = createResource<QuizDetails>({
 	url: 'lms.lms.utils.get_quiz_with_questions',
 	makeParams() {
-		return { quiz: props.quizName }
+		return {
+			quiz: props.quizName,
+			// Lesson blocks mount outside the page's provide(), so read the URL.
+			student_view: studentViewMode(
+				router.currentRoute.value.query.studentView
+			),
+		}
 	},
 	// Keep this resource instance-local: its callbacks update component-local
 	// question and timer state on every mount.
@@ -1105,6 +1118,12 @@ const answerStorageKey = computed(() =>
 const noQuizAccess = computed(
 	() =>
 		(quiz.error as FrappeResourceError | null)?.exc_type === 'PermissionError'
+)
+
+const quizErrorTitle = computed(() =>
+	noQuizAccess.value
+		? __("You don't have access to this quiz")
+		: __("This quiz couldn't load")
 )
 
 const populateQuestions = () => {
@@ -1625,7 +1644,7 @@ const handleViolation = (
 		submitQuiz('max_violations')
 	} else {
 		const label = violationLabel(eventType) || __('Proctoring violation')
-		toast.warning(label + '. ' + __('Remaining: {0}').format(remaining))
+		toast.warning(__('{0}. Remaining: {1}').format(label, remaining))
 	}
 }
 
@@ -1673,7 +1692,12 @@ const getAnswers = (): Answer[] => {
 	return answers
 }
 
+const answerCheck = createResource({
+	url: 'lms.lms.doctype.lms_quiz.lms_quiz.check_answer',
+})
+
 const checkAnswer = (): void => {
+	if (answerCheck.loading) return
 	const answers = getAnswers()
 	const details = questionDetails.data
 	if (!quiz.data || !details) return
@@ -1682,35 +1706,39 @@ const checkAnswer = (): void => {
 		return
 	}
 
-	createResource({
-		url: 'lms.lms.doctype.lms_quiz.lms_quiz.check_answer',
-		params: {
+	submitResource<AnswerVerdict[] | AnswerVerdict>(
+		answerCheck,
+		{
 			quiz: quiz.data.name,
 			question: currentQuestion.value,
 			question_type: details.type,
 			answers: JSON.stringify(answers),
 		},
-		auto: true,
-		onSuccess(data: AnswerVerdict[] | AnswerVerdict) {
-			if (details.type == 'Choices' && Array.isArray(data)) {
-				selectedOptions.value.forEach((option, index) => {
-					if (option) {
-						showAnswers[index] = data[index]
-					} else if (data[index] == 2) {
-						showAnswers[index] = 2
-					} else {
-						showAnswers[index] = undefined
-					}
-				})
-			} else if (!Array.isArray(data)) {
-				showAnswers.push(data)
-			}
-			addToLocalStorage()
-			if (!quiz.data?.show_answers) {
-				resetQuestion()
-			}
-		},
-	})
+		{
+			onSuccess(data) {
+				if (details.type == 'Choices' && Array.isArray(data)) {
+					selectedOptions.value.forEach((option, index) => {
+						if (option) {
+							showAnswers[index] = data[index]
+						} else if (data[index] == 2) {
+							showAnswers[index] = 2
+						} else {
+							showAnswers[index] = undefined
+						}
+					})
+				} else if (!Array.isArray(data)) {
+					showAnswers.push(data)
+				}
+				addToLocalStorage()
+				if (!quiz.data?.show_answers) {
+					resetQuestion()
+				}
+			},
+			onError(error) {
+				console.error(error)
+			},
+		}
+	)
 }
 
 const addToLocalStorage = (): void => {
@@ -1907,29 +1935,29 @@ const markForReview = (checked: boolean, questionNumber: number): void => {
 const getSubmissionColumns = () => {
 	return [
 		{
-			label: 'No.',
+			label: __('No.'),
 			key: 'idx',
 			width: 1,
 		},
 		{
-			label: 'Date',
+			label: __('Date'),
 			key: 'creation',
 			width: 2,
 		},
 		{
-			label: 'Score',
+			label: __('Score'),
 			key: 'score',
 			align: 'left',
 			width: 1,
 		},
 		{
-			label: 'Score out of',
+			label: __('Score out of'),
 			key: 'score_out_of',
 			align: 'left',
 			width: 1,
 		},
 		{
-			label: 'Percentage',
+			label: __('Percentage'),
 			key: 'percentage',
 			align: 'left',
 			width: 1,

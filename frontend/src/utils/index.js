@@ -1,5 +1,7 @@
 import { call, toast } from 'frappe-ui'
 import { AUDIO_EXTENSIONS } from '@/utils/audio'
+import { markRaw } from 'vue'
+import FlowIcon from '@/components/Icons/FlowIcon.vue'
 import { ASSESSMENT_BLOCK_SELECTOR } from '@/utils/blockMount'
 import { Quiz } from '@/utils/quiz'
 import { Program } from '@/utils/program'
@@ -49,12 +51,7 @@ export function formatTime(timeString) {
 	if (!timeString) return ''
 	const [hour, minute] = timeString.split(':').map(Number)
 	const dummyDate = new Date(0, 0, 0, hour, minute)
-	const formattedTime = new Intl.DateTimeFormat('en-US', {
-		hour: 'numeric',
-		minute: 'numeric',
-		hour12: true,
-	}).format(dummyDate)
-	return formattedTime
+	return dayjs(dummyDate).format('h:mm A')
 }
 
 export function formatNumber(number) {
@@ -155,7 +152,7 @@ export function getEditorTools(
 			// sanitizer then strips). Headings take the same toolbar as text.
 			inlineToolbar: INLINE_TOOLBAR_ORDER,
 			config: {
-				placeholder: 'Header',
+				placeholder: __('Header'),
 			},
 		},
 		list: {
@@ -284,7 +281,7 @@ export function getEditorTools(
 							__('Google Slides embed')
 						)} style='width: 100%; height: ${
 							window.innerWidth < 640 ? '15rem' : '30rem'
-						}; border: 1px solid var(--outline-gray-2); border-radius: 12px; margin: 1rem 0' frameborder='0' allowfullscreen='true'></iframe>`,
+						}; border: 1px solid var(--outline-gray-2); border-radius: 12px;' frameborder='0' allowfullscreen='true'></iframe>`,
 					},
 					drive: {
 						regex: /^https:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)\/view(\?.+)?$/,
@@ -318,7 +315,7 @@ export function getEditorTools(
 							'https://docs.google.com/presentation/d/<%= remote_id %>/embed',
 						html: `<iframe ${frameTitle(
 							__('Google Slides embed')
-						)} style='width: 100%; height: 30rem; border: 1px solid var(--outline-gray-2); border-radius: 12px; margin: 1rem 0;' frameborder='0' allowfullscreen='true'></iframe>`,
+						)} style='width: 100%; height: 30rem; border: 1px solid var(--outline-gray-2); border-radius: 12px;' frameborder='0' allowfullscreen='true'></iframe>`,
 					},
 					codesandbox: {
 						regex: /^https:\/\/codesandbox\.io\/(?:(?:p\/(?:sandbox|devbox)\/)|(?:embed\/)|(?:s\/))?([A-Za-z0-9_-]+)(?:[\/\?].*)?$/,
@@ -545,6 +542,15 @@ const getSidebarItems = (forMobile = false) => {
 					panel: 'notifications',
 					condition: () => {
 						return !forMobile && userResource?.data
+					},
+				},
+				{
+					label: 'Flow',
+					icon: markRaw(FlowIcon),
+					action: 'flow',
+					shortcut: 'Mod+I',
+					condition: () => {
+						return userResource?.data?.can_use_flow
 					},
 				},
 			],
@@ -865,7 +871,20 @@ export const canCreateCourse = () => {
 // EditorJS/frappe-ui import chain. Re-exported here for existing callers.
 export { enablePlyr } from './plyr'
 
+// Enter and the Create button both reach this; a second call for the same name
+// while the first is in flight shares it instead of inserting a duplicate.
+const creatingCategories = new Map()
+
 export const createLMSCategory = (name) => {
+	if (creatingCategories.has(name)) return creatingCategories.get(name)
+	const creating = insertCategory(name).finally(() =>
+		creatingCategories.delete(name)
+	)
+	creatingCategories.set(name, creating)
+	return creating
+}
+
+const insertCategory = (name) => {
 	return call('frappe.client.insert', {
 		doc: {
 			doctype: 'LMS Category',
@@ -933,7 +952,7 @@ export const cleanError = (message) => {
 }
 
 export const getMetaInfo = (type, route, meta) => {
-	call('lms.lms.api.get_meta_info', {
+	return call('lms.lms.api.get_meta_info', {
 		type: type,
 		route: route,
 	}).then((data) => {
@@ -950,7 +969,7 @@ export const getMetaInfo = (type, route, meta) => {
 }
 
 export const updateMetaInfo = (type, route, meta) => {
-	call('lms.lms.api.update_meta_info', {
+	return call('lms.lms.api.update_meta_info', {
 		meta_type: type,
 		route: route,
 		meta_tags: [
