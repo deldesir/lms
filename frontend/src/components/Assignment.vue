@@ -2,10 +2,10 @@
 	<div v-if="assignment.data" ref="root" :class="rootClass">
 		<div v-if="showTitle" class="mb-4 text-lg-semibold text-ink-gray-9">
 			<div v-if="currentSubmission === 'new'">
-				{{ __('Submission by') }} {{ user.data?.full_name }}
+				{{ __('Submission by {0}').format(user.data?.full_name ?? '') }}
 			</div>
 			<div v-else>
-				{{ __('Submission by') }} {{ submissionDoc?.member_name }}
+				{{ __('Submission by {0}').format(submissionDoc?.member_name ?? '') }}
 			</div>
 		</div>
 		<AssessmentCard>
@@ -35,7 +35,7 @@
 			</AssessmentCardHeader>
 
 			<div
-				class="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]"
+				class="grid grid-cols-1 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]"
 			>
 				<div
 					class="min-w-0 space-y-2 border-b border-outline-gray-1 p-3.5 md:border-b-0 md:border-e"
@@ -60,7 +60,7 @@
 							:theme="statusTheme"
 							size="sm"
 						>
-							{{ submissionDoc?.status }}
+							{{ __(submissionDoc?.status) }}
 						</Badge>
 					</div>
 
@@ -262,7 +262,9 @@
 		<AssessmentCardHeader icon="lucide-notebook-pen" :title="__('Assignment')">
 			<Skeleton class="h-7 w-16 rounded-4" />
 		</AssessmentCardHeader>
-		<div class="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
+		<div
+			class="grid grid-cols-1 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]"
+		>
 			<div
 				class="space-y-2.5 border-b border-outline-gray-1 p-3.5 md:border-b-0 md:border-e"
 			>
@@ -602,9 +604,9 @@ const saveLabel = computed(() =>
 
 const submissionStatusOptions = computed(() => {
 	return [
-		{ label: 'Not Graded', value: 'Not Graded' },
-		{ label: 'Pass', value: 'Pass' },
-		{ label: 'Fail', value: 'Fail' },
+		{ label: __('Not Graded'), value: 'Not Graded' },
+		{ label: __('Pass'), value: 'Pass' },
+		{ label: __('Fail'), value: 'Fail' },
 	]
 })
 

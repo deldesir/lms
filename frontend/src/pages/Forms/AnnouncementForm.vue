@@ -1,29 +1,28 @@
 <template>
-	<FormShell :title="__('New Announcement')" size="xl" @close="close">
+	<FormShell
+		:title="__('New Announcement')"
+		size="xl"
+		:loading="loadingBatch"
+		:message="refusal"
+		@close="close"
+	>
+		<template #loading>
+			<span class="sr-only" role="status">{{ loadingAnnouncement }}</span>
+			<FormSkeleton :fields="2" box="h-[200px]" />
+		</template>
 		<template #default>
-			<div v-if="loadingBatch" class="p-4 text-base text-ink-gray-6">
-				{{ __('Loading...') }}
-			</div>
-			<div v-else-if="refusal" class="p-4 text-base text-ink-gray-6">
-				{{ refusal }}
-			</div>
-			<div v-else data-testid="announcement-fields">
+			<div data-testid="announcement-fields">
 				<FormLayout v-model:doc="doc" :layout="layout" />
 			</div>
 		</template>
 		<template #actions>
-			<div
-				v-if="!refusal && !loadingBatch"
-				class="flex items-center justify-end"
-			>
-				<HeaderButton
-					data-testid="announcement-save"
-					:label="__('Send')"
-					variant="solid"
-					:loading="announcementResource.loading"
-					@click="makeAnnouncement()"
-				/>
-			</div>
+			<HeaderButton
+				data-testid="announcement-save"
+				:label="__('Send')"
+				variant="solid"
+				:loading="announcementResource.loading"
+				@click="makeAnnouncement()"
+			/>
 		</template>
 	</FormShell>
 </template>
@@ -33,6 +32,8 @@ import { FormLayout, CommitKey, NO_COMMIT } from '@framework/ui/FormLayout'
 import { computed, inject, provide, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import FormShell from '@/components/FormShell.vue'
+import FormSkeleton from '@/components/Skeletons/FormSkeleton.vue'
+import { useLoadingAnnouncement } from '@/utils/a11y'
 import HeaderButton from '@/components/HeaderButton.vue'
 import RichTextEditorField from '@/components/FormLayout/RichTextEditorField.vue'
 import {
@@ -76,6 +77,11 @@ const { close } = useFormRoute(
 const batch = useBatchDetails(() => props.batchName)
 
 const loadingBatch = computed(() => !batch.data && batch.loading)
+
+const loadingAnnouncement = useLoadingAnnouncement(
+	() => loadingBatch.value,
+	() => ''
+)
 
 const isAdmin = computed(() =>
 	Boolean(
@@ -178,7 +184,9 @@ const makeAnnouncement = () => {
 			},
 			onSuccess() {
 				close()
-				toast.success(__('Announcement has been sent successfully'))
+				toast.success(
+					__('Announcement is being sent to the students of this batch')
+				)
 			},
 			onError(err) {
 				toast.error(__(err.messages?.[0] || err))

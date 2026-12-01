@@ -64,7 +64,6 @@
 		<EmptyStateLayout
 			v-else
 			data-testid="selected-empty"
-			class="flex-1"
 			:name="__('Students')"
 			:title="__('No students added')"
 			:description="__('Students you add will be listed here.')"
@@ -221,9 +220,11 @@ const overflowCount = computed<number>(() =>
 	Math.max(0, members.value.length - MAX_AVATARS)
 )
 
-const capMessageText = __('You can enroll up to {0} students at a time.', [
-	MAX_STUDENTS,
-])
+const capArgs = [MAX_STUDENTS]
+const capMessageText = __(
+	'You can enroll up to {0} students at a time.',
+	capArgs
+)
 
 const pickerModel = computed<string[]>({
 	get: () => members.value.map((member) => optionFor(member).value),

@@ -2,7 +2,14 @@
 	<PageHeader
 		v-if="!fromLesson && !preview && !embedded"
 		:breadcrumbs="breadcrumbs"
-	/>
+	>
+		<template #actions>
+			<AssessmentAuthors
+				doctype="LMS Programming Exercise"
+				:name="exerciseID"
+			/>
+		</template>
+	</PageHeader>
 	<div
 		v-if="falconError"
 		class="flex items-center justify-between p-3 text-sm bg-surface-amber-1 text-ink-amber-2"
@@ -61,6 +68,7 @@ import {
 import { computed, inject, onMounted, ref, shallowRef, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import PageHeader from '@/components/Layouts/pages/PageHeader.vue'
+import AssessmentAuthors from '@/components/Assessment/AssessmentAuthors.vue'
 import ExerciseCodeEditor from '@/components/ProgrammingExercises/ExerciseCodeEditor.vue'
 import ExerciseWorkspace from '@/components/ProgrammingExercises/ExerciseWorkspace.vue'
 import ExerciseWorkspaceSkeleton from '@/components/ProgrammingExercises/ExerciseWorkspaceSkeleton.vue'
@@ -71,6 +79,7 @@ import router from '@/router'
 import { openSettings } from '@/utils'
 import { useSettings } from '@/stores/settings'
 import { getLmsRoute } from '@/utils/basePath'
+import { redirectToLogin } from '@/utils/login'
 import { markLessonProgress } from '@/utils/markLessonProgress'
 import { provideStudentView } from '@/composables/useStudentView'
 import type { UserResource } from '@/composables/useStudentView'
@@ -372,10 +381,11 @@ const writeDraft = useDebounceFn(
 const checkIfUserIsPermitted = (doc: any = null) => {
 	if (props.embedded) return
 	if (!user.data) {
-		const redirectPath = getLmsRoute(
-			`programming-exercise-submission/${props.exerciseID}/${props.submissionID}`
+		redirectToLogin(
+			getLmsRoute(
+				`programming-exercise-submission/${props.exerciseID}/${props.submissionID}`
+			)
 		)
-		window.location.href = `/login?redirect-to=${redirectPath}`
 	}
 
 	if (!doc) return

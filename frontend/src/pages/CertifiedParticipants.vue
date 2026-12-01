@@ -7,7 +7,7 @@
 		:has-next-page="participants.hasNextPage"
 		row-key="key"
 		v-model:page-length="pageLength"
-		empty-name="Certified Members"
+		:empty-name="__('Certified Members')"
 		empty-icon="lucide-badge-check"
 		:empty-title="emptyState?.title"
 		:empty-description="emptyState?.description"
@@ -31,7 +31,9 @@
 			</Button>
 		</template>
 
-		<template #name> {{ memberCount }} {{ __('Certified Members') }} </template>
+		<template #name>
+			{{ __('{0} Certified Members').format(memberCount) }}
+		</template>
 
 		<template #filters>
 			<FormControl
@@ -64,6 +66,10 @@
 			/>
 		</template>
 
+		<template #card-skeleton>
+			<CardSkeleton image :lines="1" />
+		</template>
+
 		<template #card="{ row }">
 			<component
 				:is="row.username ? 'router-link' : 'div'"
@@ -81,7 +87,8 @@
 						</div>
 						<div class="line-clamp-1 text-sm leading-5">
 							{{
-								row.headline || 'Joined ' + serverTime(row.creation).fromNow()
+								row.headline ||
+								__('Joined {0}').format(serverTime(row.creation).fromNow())
 							}}
 						</div>
 					</div>
@@ -92,11 +99,10 @@
 							<template #prefix>
 								<span class="lucide-graduation-cap size-3" />
 							</template>
-							{{ row.certificate_count }}
 							{{
 								row.certificate_count > 1
-									? __('certificates')
-									: __('certificate')
+									? __('{0} certificates').format(row.certificate_count)
+									: __('1 certificate')
 							}}
 						</Badge>
 					</div>
@@ -123,13 +129,13 @@ import ToggleFilter from '@/components/Controls/ToggleFilter.vue'
 import { computed, inject, onMounted, ref, watch } from 'vue'
 import { sessionStore } from '../stores/session'
 import { useRouter } from 'vue-router'
-import { openFormRoute } from '@/composables/useFormRoute'
 import { setFormSource } from '@/composables/formTracking'
 import UserAvatar from '@/components/UserAvatar.vue'
 import ListPage from '@/components/Layouts/pages/ListPage.vue'
 import EmptyStateActions from '@/components/EmptyStateActions.vue'
 import { profileRoute } from '@/utils/routes'
 import { serverTime } from '@/utils/dayjs'
+import CardSkeleton from '@/components/Skeletons/CardSkeleton.vue'
 
 const filters = ref({})
 const currentCategory = ref('')
@@ -157,14 +163,10 @@ const emptyState = computed(() => {
 
 function newCourseFromEmptyState() {
 	setFormSource('empty_state')
-	openFormRoute(router, { name: 'NewCourse' })
+	router.push({ name: 'NewCourse' })
 }
 
 onMounted(() => {
-	if (!user.data) {
-		router.push({ name: 'Courses' })
-		return
-	}
 	setFiltersFromQuery()
 	updateParticipants()
 	// TextInput emits on input and change; watched after query hydration to avoid a refetch.

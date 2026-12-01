@@ -9,12 +9,15 @@
 		:list-resource="submissions"
 		:has-next-page="submissions.hasNextPage"
 		:list-options="listOptions"
-		empty-name="Quiz Submissions"
+		:empty-name="__('Quiz Submissions')"
 		empty-icon="lucide-file-check"
 		:empty-title="emptyState?.title"
 		:empty-description="emptyState?.description"
 		@load-more="submissions.next()"
 	>
+		<template #actions>
+			<AssessmentAuthors doctype="LMS Quiz" :name="filters.quiz || null" />
+		</template>
 		<template #filters>
 			<Link
 				doctype="LMS Quiz"
@@ -58,6 +61,7 @@
 			<Button
 				variant="ghost"
 				:label="__('Delete')"
+				:loading="deleting"
 				@click="deleteSubmissions(selections, unselectAll)"
 			>
 				<template #prefix>
@@ -75,6 +79,7 @@ import { useRouter } from 'vue-router'
 import { sessionStore } from '@/stores/session'
 import Link from '@/components/Controls/Link.vue'
 import ListPage from '@/components/Layouts/pages/ListPage.vue'
+import AssessmentAuthors from '@/components/Assessment/AssessmentAuthors.vue'
 import { useBulkDeleteAction } from '@/utils/bulkDelete'
 import type { LMSQuizSubmission } from '@/types/lms/LMSQuizSubmission'
 import type {
@@ -174,18 +179,21 @@ watch(
 	{ deep: true }
 )
 
-const { run: deleteSubmissions } = useBulkDeleteAction('LMS Quiz Submission', {
-	onDeleted: () => {
-		submissions.reload()
-	},
-	success: () => __('Submissions deleted successfully'),
-	partial: ({ failed, total, error }) =>
-		__('{0} of {1} submissions could not be deleted: {2}').format(
-			failed,
-			total,
-			error
-		),
-})
+const { deleting, run: deleteSubmissions } = useBulkDeleteAction(
+	'LMS Quiz Submission',
+	{
+		onDeleted: () => {
+			submissions.reload()
+		},
+		success: () => __('Submissions deleted successfully'),
+		partial: ({ failed, total, error }) =>
+			__('{0} of {1} submissions could not be deleted: {2}').format(
+				failed,
+				total,
+				error
+			),
+	}
+)
 
 const listOptions: ListViewOptions = {
 	selectable: true,

@@ -35,6 +35,29 @@
 			>
 				{{ readOnlyNotice }}
 			</div>
+			<template v-if="!isLoggedIn">
+				<SidebarItem
+					v-if="sidebarStore.isSidebarCollapsed"
+					:label="__('Log in')"
+					icon="lucide-log-in"
+					:active="false"
+					:onClick="() => redirectToLogin()"
+				/>
+				<SidebarCard
+					v-else
+					data-testid="sidebar-log-in"
+					:title="__('Log in')"
+					:description="
+						__('Log in or sign up to enroll and keep track of your progress.')
+					"
+					icon="lucide-log-in"
+					:action="{
+						label: __('Log in'),
+						variant: 'solid',
+						onClick: () => redirectToLogin(),
+					}"
+				/>
+			</template>
 			<template v-if="isStudent && !profileIsComplete">
 				<SidebarItem
 					v-if="sidebarStore.isSidebarCollapsed"
@@ -60,8 +83,9 @@
 			<TrialBanner
 				v-if="isV1CloudAdmin()"
 				:isSidebarCollapsed="sidebarStore.isSidebarCollapsed"
+				:afterUpgrade="() => capture('upgrade_plan_from_trial_banner')"
 			/>
-			<TrialCard v-if="!sidebarStore.isSidebarCollapsed" />
+			<TrialCard :collapsed="sidebarStore.isSidebarCollapsed" />
 			<GettingStartedBanner
 				v-if="showOnboarding && !isOnboardingStepsCompleted"
 				:isSidebarCollapsed="sidebarStore.isSidebarCollapsed"
@@ -92,28 +116,32 @@
 				:active="false"
 				:onClick="toggleHelp"
 			/>
-			<SidebarCollapseToggle
-				class="mt-1"
-				:aria-label="
-					sidebarStore.isSidebarCollapsed ? __('Expand') : __('Collapse')
-				"
-			/>
+			<SidebarCollapseButton class="mt-1" />
 		</div>
-		<HelpModal
-			class="getting-started"
-			data-testid="onboarding-help-modal"
-			v-if="showOnboarding && showHelpModal"
-			v-model="showHelpModal"
-			v-model:articles="articles"
-			appName="learning"
-			title="Frappe Learning"
-			:logo="LMSLogo"
-			:afterSkip="(step) => capture('onboarding_step_skipped_' + step)"
-			:afterSkipAll="() => capture('onboarding_steps_skipped')"
-			:afterReset="(step) => capture('onboarding_step_reset_' + step)"
-			:afterResetAll="() => capture('onboarding_steps_reset')"
-			docsLink="https://docs.frappe.io/learning"
-		/>
+		<!-- Fades in, so landing from setup does not end on a panel popping up. -->
+		<Transition
+			appear
+			enter-active-class="transition-opacity duration-500 ease-out motion-reduce:transition-none"
+			enter-from-class="opacity-0"
+			leave-active-class="transition-opacity duration-150 ease-in motion-reduce:transition-none"
+			leave-to-class="opacity-0"
+		>
+			<HelpModal
+				class="getting-started"
+				data-testid="onboarding-help-modal"
+				v-if="showOnboarding && showHelpModal"
+				v-model="showHelpModal"
+				v-model:articles="articles"
+				appName="learning"
+				title="Frappe Learning"
+				:logo="LMSLogo"
+				:afterSkip="(step) => capture('onboarding_step_skipped_' + step)"
+				:afterSkipAll="() => capture('onboarding_steps_skipped')"
+				:afterReset="(step) => capture('onboarding_step_reset_' + step)"
+				:afterResetAll="() => capture('onboarding_steps_reset')"
+				docsLink="https://docs.frappe.io/learning"
+			/>
+		</Transition>
 		<IntermediateStepModal
 			v-model="showIntermediateModal"
 			:currentStep="currentStep"
@@ -125,7 +153,10 @@
 <script setup>
 import { getSidebarLinks } from '@/utils'
 import { usersStore } from '@/stores/user'
+import { storeToRefs } from 'pinia'
+import { sessionStore } from '@/stores/session'
 import { seesOnboarding } from '@/utils/onboarding'
+import { redirectToLogin } from '@/utils/login'
 import { useSidebar } from '@/stores/sidebar'
 import { useSettings } from '@/stores/settings'
 import {
@@ -133,7 +164,6 @@ import {
 	ScrollArea,
 	Sidebar,
 	SidebarCard,
-	SidebarCollapseToggle,
 	SidebarItem,
 	SidebarSection,
 	Tooltip,
@@ -141,7 +171,6 @@ import {
 import { buildSidebarRows } from '@/utils/sidebarRows'
 import LMSLogo from '@/components/Icons/LMSLogo.vue'
 import { useRouter } from 'vue-router'
-import { openFormRoute } from '@/composables/useFormRoute'
 import {
 	ref,
 	onMounted,
@@ -170,6 +199,7 @@ import UserDropdown from '@/components/Sidebar/UserDropdown.vue'
 import TrialCard from '@/components/Sidebar/TrialCard.vue'
 import { isV1CloudAdmin } from '@/composables/cloudSettings'
 import SidebarLink from '@/components/Sidebar/SidebarLink.vue'
+import SidebarCollapseButton from '@/components/Sidebar/SidebarCollapseButton.vue'
 import CommandPalette from '@/components/CommandPalette/CommandPalette.vue'
 import { pushSettingsHash } from '@/composables/useSettingsHash'
 import {
@@ -198,7 +228,7 @@ const readOnlyNotice = __(
 )
 const openCourseForm = () => {
 	setFormSource('onboarding')
-	openFormRoute(router, { name: 'NewCourse' })
+	router.push({ name: 'NewCourse' })
 }
 
 // Opens the help panel, or brings it back when it was minimized.
@@ -347,7 +377,7 @@ const allSteps = [
 		onClick: () => {
 			minimize.value = true
 			setFormSource('onboarding')
-			openFormRoute(router, { name: 'NewBatch' })
+			router.push({ name: 'NewBatch' })
 		},
 	},
 ].map((step) => reactive(step))
@@ -492,6 +522,8 @@ const updateSidebarLinks = () => {
 const isStudent = computed(() => {
 	return userResource.data?.is_student
 })
+
+const { isLoggedIn } = storeToRefs(sessionStore())
 
 const profileRoute = computed(() => ({
 	name: 'Profile',

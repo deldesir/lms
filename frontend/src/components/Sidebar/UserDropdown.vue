@@ -22,6 +22,7 @@
 </template>
 
 <script setup>
+import { redirectToLogin } from '@/utils/login'
 import { sessionStore } from '@/stores/session'
 import { call, createResource, SidebarHeader, toast } from 'frappe-ui'
 import { useRouter } from 'vue-router'
@@ -51,7 +52,7 @@ const $dialog = createDialog
 const appName = computed(() =>
 	branding.data?.app_name && branding.data.app_name != 'Frappe'
 		? branding.data.app_name
-		: 'Learning'
+		: __('Learning')
 )
 
 // SidebarHeader passes no slots through to its Dropdown, so the check that
@@ -127,7 +128,7 @@ const userDropdownOptions = computed(() => {
 			options: [
 				{
 					icon: 'lucide-user',
-					label: 'My Profile',
+					label: __('My Profile'),
 					onClick: () => {
 						router.push(`/user/${userResource.data?.username}`)
 					},
@@ -170,7 +171,7 @@ const userDropdownOptions = computed(() => {
 				},
 				{
 					icon: 'lucide-settings',
-					label: 'Settings',
+					label: __('Settings'),
 					onClick: () => {
 						pushSettingsHash(router)
 					},
@@ -193,7 +194,7 @@ const userDropdownOptions = computed(() => {
 					},
 				},
 				{
-					label: 'Clear Demo Data',
+					label: __('Clear Demo Data'),
 					icon: 'lucide-trash-2',
 					onClick: () => {
 						clearDemoDataConfirmation()
@@ -207,7 +208,7 @@ const userDropdownOptions = computed(() => {
 				},
 				{
 					icon: FrappeCloudIcon,
-					label: 'Login to Frappe Cloud',
+					label: __('Login to Frappe Cloud'),
 					onClick: () => {
 						$dialog({
 							title: __('Login to Frappe Cloud?'),
@@ -230,7 +231,7 @@ const userDropdownOptions = computed(() => {
 				},
 				{
 					icon: 'lucide-log-out',
-					label: 'Log out',
+					label: __('Log out'),
 					onClick: () => {
 						logout.submit().then(() => {
 							isLoggedIn = false
@@ -242,10 +243,8 @@ const userDropdownOptions = computed(() => {
 				},
 				{
 					icon: 'lucide-log-in',
-					label: 'Log in',
-					onClick: () => {
-						window.location.href = '/login'
-					},
+					label: __('Log in'),
+					onClick: () => redirectToLogin(),
 					condition: () => {
 						return !isLoggedIn
 					},
@@ -272,23 +271,22 @@ const clearDemoDataConfirmation = () => {
 				theme: 'red',
 				variant: 'solid',
 				onClick({ close }) {
-					clearDemoData()
-					close()
+					return clearDemoData(close)
 				},
 			},
 		],
 	})
 }
 
-const clearDemoData = () => {
+const clearDemoData = (close) =>
 	call('lms.lms.api.clear_demo_data')
 		.then(() => {
 			window.location.href = '/lms'
 			toast.success(__('Demo data cleared successfully'))
 		})
 		.catch((error) => {
+			close()
 			toast.error(__(error.message || 'Error clearing demo data'))
 			console.error('Error clearing demo data:', error)
 		})
-}
 </script>

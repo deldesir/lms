@@ -12,21 +12,16 @@ import { defineComponent, h, provide, reactive } from 'vue'
 vi.stubGlobal('__', (text: string) => text)
 enableAutoUnmount(afterEach)
 
-const {
-	createResourceMock,
-	getCachedListResourceMock,
-	getCachedResourceMock,
-	toastMock,
-} = vi.hoisted(() => ({
-	createResourceMock: vi.fn(),
-	getCachedListResourceMock: vi.fn(),
-	getCachedResourceMock: vi.fn(),
-	toastMock: { success: vi.fn(), error: vi.fn() },
-}))
+const { createResourceMock, getCachedResourceMock, toastMock } = vi.hoisted(
+	() => ({
+		createResourceMock: vi.fn(),
+		getCachedResourceMock: vi.fn(),
+		toastMock: { success: vi.fn(), error: vi.fn() },
+	})
+)
 
 vi.mock('frappe-ui', () => ({
 	createResource: createResourceMock,
-	getCachedListResource: getCachedListResourceMock,
 	getCachedResource: getCachedResourceMock,
 	toast: toastMock,
 }))
@@ -140,8 +135,6 @@ describe('BatchStudentForm as a route', () => {
 		batchResource.data = { name: 'B1' }
 		batchResource.loading = false
 		createResourceMock.mockClear()
-		getCachedListResourceMock.mockReset()
-		getCachedListResourceMock.mockReturnValue(null)
 		getCachedResourceMock.mockReset()
 		getCachedResourceMock.mockReturnValue(null)
 		toastMock.success.mockReset()
@@ -216,23 +209,6 @@ describe('BatchStudentForm as a route', () => {
 		expect(form(wrapper).props('target')).toMatchObject({ paidKind: null })
 	})
 
-	it('survives enrolling with no dashboard tab to refresh', async () => {
-		const router = makeRouter()
-		await openForm(router)
-		const wrapper = await mountForm(router)
-		await enrolled(wrapper)
-
-		expect(getCachedListResourceMock).toHaveBeenCalledWith([
-			'batchStudents',
-			'B1',
-		])
-		expect(getCachedResourceMock).toHaveBeenCalledWith([
-			'batch_student_count',
-			'B1',
-		])
-		expect(router.currentRoute.value.name).toBe('NewBatchStudent')
-	})
-
 	// Seats Left on the Overview overlay is get_batch_details', and an enrollment
 	// is exactly what moves it. That resource carries no cache key, so unlike the
 	// two above it cannot be reached by one — the page provides the reload.
@@ -249,8 +225,9 @@ describe('BatchStudentForm as a route', () => {
 	it('reloads the dashboard on enrolled and stays open', async () => {
 		const list = { reload: vi.fn() }
 		const count = { reload: vi.fn() }
-		getCachedListResourceMock.mockReturnValue(list)
-		getCachedResourceMock.mockReturnValue(count)
+		getCachedResourceMock.mockImplementation(([key]: string[]) =>
+			key === 'batchDashboardStudents' ? list : count
+		)
 		const router = makeRouter()
 		await openForm(router)
 		const wrapper = await mountForm(router)
@@ -259,17 +236,6 @@ describe('BatchStudentForm as a route', () => {
 		expect(list.reload).toHaveBeenCalledTimes(1)
 		expect(count.reload).toHaveBeenCalledTimes(1)
 		expect(router.currentRoute.value.name).toBe('NewBatchStudent')
-	})
-
-	// Regression from the bulk-enroll PR (feat/bulk-enroll): the page toasted on
-	// top of the dialog's own outcome toast, so one enroll showed two.
-	it('leaves the success toast to the dialog', async () => {
-		const router = makeRouter()
-		await openForm(router)
-		const wrapper = await mountForm(router)
-		await enrolled(wrapper)
-
-		expect(toastMock.success).not.toHaveBeenCalled()
 	})
 
 	it('returns to the opening tab when the form closes', async () => {

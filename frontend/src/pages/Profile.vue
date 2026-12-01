@@ -1,4 +1,5 @@
 <template>
+	<span class="sr-only" role="status">{{ loadingAnnouncement }}</span>
 	<NoPermission v-if="!$user.data" />
 	<div v-else-if="profile.data">
 		<PageHeader :breadcrumbs="breadcrumbs">
@@ -8,6 +9,7 @@
 					variant="ghost"
 					:label="__('Refresh session')"
 					icon="lucide-refresh-ccw"
+					:loading="isRefreshingSession"
 					@click="reloadUser()"
 				/>
 			</template>
@@ -19,7 +21,7 @@
 			@select="(imageUrl) => coverImage.submit({ url: imageUrl })"
 		/>
 		<div class="mx-auto -mt-10 md:-mt-4 max-w-4xl translate-x-0 px-5">
-			<div class="flex flex-col md:flex-row items-center">
+			<div class="flex flex-col @2xl:flex-row items-center">
 				<div>
 					<ProfileAvatar
 						:image="profile.data.user_image"
@@ -74,8 +76,14 @@
 					v-model="activeTab"
 				/>
 			</div>
+			<SkeletonLoader
+				v-if="awaitingEmail"
+				:lines="4"
+				class="mb-10 mt-7"
+				data-testid="profile-tab-skeleton"
+			/>
 			<router-view
-				v-if="!awaitingEmail && !onBlockedEvaluatorTab"
+				v-else-if="!onBlockedEvaluatorTab"
 				:profile="profile"
 				:key="profile.data.username"
 			/>
@@ -85,12 +93,16 @@
 			v-model:open="showPasswordDialog"
 		/>
 	</div>
-	<NotFound v-else-if="(profile.fetched || profile.error) && !profile.data" />
+	<NotFound v-else-if="profile.fetched || profile.error" />
+	<div v-else aria-hidden="true">
+		<SkeletonLoader variant="header" />
+		<div class="h-[130px] bg-surface-gray-2 motion-safe:animate-pulse" />
+		<SkeletonLoader :lines="6" class="mx-auto max-w-4xl p-5" />
+	</div>
 </template>
 <script setup>
 import {
 	Button,
-	call,
 	createResource,
 	TabButtons,
 	toast,
@@ -110,7 +122,10 @@ import ProfileAvatar from '@/components/Profile/ProfileAvatar.vue'
 import ProfileCover from '@/components/Profile/ProfileCover.vue'
 import ProfileSocialLinks from '@/components/Profile/ProfileSocialLinks.vue'
 import ChangePasswordDialog from '@/components/Profile/ChangePasswordDialog.vue'
+import SkeletonLoader from '@/components/SkeletonLoader.vue'
+import { useLoadingAnnouncement } from '@/utils/a11y'
 import { openFormRoute } from '@/composables/useFormRoute'
+import { submitResource } from '@/utils/resource'
 
 const { user, brand } = sessionStore()
 const $user = inject('$user')
@@ -160,6 +175,11 @@ const settleEmail = (username, name) => {
 	resolvedEmail.value = { username, name }
 	applyResolvedEmail()
 }
+
+const loadingAnnouncement = useLoadingAnnouncement(
+	() => !profile.data && !profile.error,
+	() => (profile.data ? __('Profile loaded') : '')
+)
 
 const profileEmail = createResource({ url: 'frappe.client.get_value' })
 
@@ -302,18 +322,35 @@ const getTabButtons = () => {
 	return buttons
 }
 
+const clearSession = createResource({ url: 'frappe.sessions.clear' })
+
+const isRefreshingSession = computed(
+	() => clearSession.loading || $user.loading
+)
+
+const reportRefreshFailure = (err) => {
+	toast.error(__('Failed to refresh session'))
+	console.error(err)
+}
+
 const reloadUser = () => {
-	call('frappe.sessions.clear')
-		.then(() => {
-			$user.reload().then(() => {
-				profile.reload()
-				toast.success(__('Session refreshed successfully'))
-			})
-		})
-		.catch((err) => {
-			toast.error(__('Failed to refresh session'))
-			console.error(err)
-		})
+	if (isRefreshingSession.value) return
+	submitResource(
+		clearSession,
+		{},
+		{
+			onSuccess() {
+				return $user
+					.reload()
+					.then(() => {
+						profile.reload()
+						toast.success(__('Session refreshed successfully'))
+					})
+					.catch(reportRefreshFailure)
+			},
+			onError: reportRefreshFailure,
+		}
+	)
 }
 
 const breadcrumbs = computed(() => {

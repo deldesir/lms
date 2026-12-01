@@ -2,89 +2,93 @@
 	<FormShell
 		:title="isEdit ? __('Edit Chapter') : __('Add Chapter')"
 		size="lg"
+		:message="refusal"
 		@close="close"
 	>
 		<template #default>
-			<div v-if="!canManageChapters" class="p-4 text-p-base text-ink-gray-6">
-				{{ refusal }}
-			</div>
-			<div v-else data-testid="chapter-fields" class="space-y-4 text-base">
-				<FormControl
-					label="Title"
-					v-model="chapter.title"
-					:required="true"
-					autocomplete="off"
-					autofocus
-				/>
-				<BooleanSwitch
-					size="sm"
-					:label="__('SCORM Package')"
-					:description="
-						__(
-							'Enable this only if you want to upload a SCORM package as a chapter.'
-						)
-					"
-					v-model="chapter.is_scorm_package"
-				/>
-				<div v-if="chapter.is_scorm_package">
-					<FileUploader
-						v-if="!chapter.scorm_package"
-						:fileTypes="['.zip']"
-						:private="true"
-						:validateFile="validateFile"
-						@success="(file) => (chapter.scorm_package = file)"
-						@failure="onUploadFailure"
-					>
-						<template v-slot="{ file, progress, uploading, openFileSelector }">
-							<Button @click="openFileSelector" :loading="uploading">
-								{{ uploadLabel(uploading, progress) }}
-							</Button>
-						</template>
-					</FileUploader>
-					<div v-else class="flex items-center">
-						<div class="border rounded-5 p-2 me-2 shrink-0">
-							<span class="lucide-file-text h-5 w-5 text-ink-gray-7" />
-						</div>
-						<div class="flex min-w-0 flex-1 flex-col">
-							<span
-								class="truncate text-ink-gray-9"
-								:title="chapter.scorm_package.file_name"
-							>
-								{{ chapter.scorm_package.file_name }}
-							</span>
-							<span
-								v-if="chapter.scorm_package.file_size"
-								class="text-sm text-ink-gray-4 mt-1"
-							>
-								{{ getFileSize(chapter.scorm_package.file_size) }}
-							</span>
-						</div>
-						<button
-							type="button"
-							:aria-label="__('Remove file')"
-							@click="() => (chapter.scorm_package = null)"
-							class="-m-0.5 ms-3.5 size-6 shrink-0 cursor-pointer p-0.5"
+			<SkeletonOverlay :active="outline.loading && !outline.data">
+				<template #skeleton>
+					<FormSkeleton :fields="1" :switches="1" />
+				</template>
+				<div data-testid="chapter-fields" class="space-y-4 text-base">
+					<FormControl
+						:label="__('Title')"
+						v-model="chapter.title"
+						:required="true"
+						autocomplete="off"
+						autofocus
+					/>
+					<BooleanSwitch
+						size="sm"
+						:label="__('SCORM Package')"
+						:description="
+							__(
+								'Enable this only if you want to upload a SCORM package as a chapter.'
+							)
+						"
+						v-model="chapter.is_scorm_package"
+					/>
+					<div v-if="chapter.is_scorm_package">
+						<FileUploader
+							v-if="!chapter.scorm_package"
+							:fileTypes="['.zip']"
+							:private="true"
+							:uploadEndpoint="ZIP_UPLOAD_ENDPOINT"
+							:validateFile="validateFile"
+							@success="(file) => (chapter.scorm_package = file)"
+							@failure="onUploadFailure"
 						>
-							<span
-								class="lucide-x bg-surface-gray-3 rounded-5 w-5 h-5 p-1"
-								aria-hidden="true"
-							/>
-						</button>
+							<template
+								v-slot="{ file, progress, uploading, openFileSelector }"
+							>
+								<Button @click="openFileSelector" :loading="uploading">
+									{{ uploadLabel(uploading, progress) }}
+								</Button>
+							</template>
+						</FileUploader>
+						<div v-else class="flex items-center">
+							<div class="border rounded-5 p-2 me-2 shrink-0">
+								<span class="lucide-file-text h-5 w-5 text-ink-gray-7" />
+							</div>
+							<div class="flex min-w-0 flex-1 flex-col">
+								<span
+									class="truncate text-ink-gray-9"
+									:title="chapter.scorm_package.file_name"
+								>
+									{{ chapter.scorm_package.file_name }}
+								</span>
+								<span
+									v-if="chapter.scorm_package.file_size"
+									class="text-sm text-ink-gray-4 mt-1"
+								>
+									{{ getFileSize(chapter.scorm_package.file_size) }}
+								</span>
+							</div>
+							<button
+								type="button"
+								:aria-label="__('Remove file')"
+								@click="() => (chapter.scorm_package = null)"
+								class="-m-0.5 ms-3.5 size-6 shrink-0 cursor-pointer p-0.5"
+							>
+								<span
+									class="lucide-x bg-surface-gray-3 rounded-5 w-5 h-5 p-1"
+									aria-hidden="true"
+								/>
+							</button>
+						</div>
 					</div>
 				</div>
-			</div>
+			</SkeletonOverlay>
 		</template>
 		<template #actions>
-			<div v-if="canManageChapters" class="flex items-center justify-end">
-				<HeaderButton
-					data-testid="chapter-save"
-					:label="isEdit ? __('Save') : __('Add')"
-					variant="solid"
-					:loading="chapterResource.loading"
-					:disabled="isEdit && !chapterDetail"
-					@click="saveChapter()"
-				/>
-			</div>
+			<HeaderButton
+				data-testid="chapter-save"
+				:label="isEdit ? __('Save') : __('Add')"
+				variant="solid"
+				:loading="chapterResource.loading"
+				:disabled="isEdit && !chapterDetail"
+				@click="saveChapter()"
+			/>
 		</template>
 	</FormShell>
 </template>
@@ -103,9 +107,12 @@ import { computed, inject, onMounted, reactive, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getFileSize } from '@/utils/'
 import { resourceErrorMessage, submitResource } from '@/utils/resource'
+import { ZIP_UPLOAD_ENDPOINT } from '@/utils/zipUpload'
 import { useTelemetry } from '@framework/ui/telemetry/index'
 import { takeFormSource } from '@/composables/formTracking'
 import FormShell from '@/components/FormShell.vue'
+import FormSkeleton from '@/components/Skeletons/FormSkeleton.vue'
+import SkeletonOverlay from '@/components/Skeletons/SkeletonOverlay.vue'
 import HeaderButton from '@/components/HeaderButton.vue'
 import { useFormRoute } from '@/composables/useFormRoute'
 import type { OutlineChapter, Resource, SessionUser } from '@/types'
@@ -166,11 +173,11 @@ const { close, saveAndReplace } = useFormRoute(parent)
 // can_modify_course() and throws PermissionError (lms/lms/api.py:1369-1370).
 const canManageChapters = computed(() => Boolean(user.data))
 
-// Built here rather than inline in the template because vue-tsc currently
-// cannot see the `__` augmentation on ComponentCustomProperties, so every
-// template call site is an error; the global `__` declaration works fine from
-// script. Same string either way.
-const refusal = __('You are not permitted to manage chapters.')
+const refusal = computed(() =>
+	canManageChapters.value
+		? null
+		: __('You are not permitted to manage chapters.')
+)
 
 const chapter = reactive<ChapterFields>({
 	title: '',
@@ -267,7 +274,7 @@ const validateChapter = (): string | undefined => {
 }
 
 const saveChapter = () => {
-	if (!canManageChapters.value) return
+	if (!canManageChapters.value || chapterResource.loading) return
 	// Edit mode before the outline lands would post a blank title over a real
 	// chapter; the button is disabled for the same reason.
 	if (isEdit.value && !chapterDetail.value) return
