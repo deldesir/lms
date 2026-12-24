@@ -38,6 +38,7 @@ READ_ONLY_ENDPOINTS = (
 	"lms.lms.api.get_created_batches",
 	"lms.lms.api.get_created_courses",
 	"lms.lms.api.get_doc_permissions_many",
+	"lms.lms.api.get_evaluation_attempts",
 	"lms.lms.api.get_evaluator_details",
 	"lms.lms.api.get_heatmap_data",
 	"lms.lms.api.get_job_details",
@@ -73,6 +74,8 @@ READ_ONLY_ENDPOINTS = (
 	# Redirects to the stored start link.
 	"lms.lms.api.start_live_class",
 	"lms.lms.api.validate_billing_access",
+	# Redirects back to the MCP gateway, stores nothing.
+	"lms.lms.connector.return_to_connector",
 	# Course and batch dashboards: staff reads and file exports, nothing stored.
 	"lms.lms.dashboard.batch.export_batch_analytics",
 	"lms.lms.dashboard.batch.get_batch_analytics_preview",
@@ -108,10 +111,11 @@ READ_ONLY_ENDPOINTS = (
 	"lms.lms.doctype.lms_quiz.lms_quiz.is_open_ended_submission",
 	"lms.lms.email_account.get_email_account",
 	"lms.lms.email_account.get_email_accounts",
-	"lms.lms.onboarding.get_first_course",
+	"lms.lms.embeds.get_embed_settings",
 	"lms.lms.onboarding.get_setup_state",
 	"lms.lms.people.get_people_details",
 	"lms.lms.people.search_people",
+	"lms.lms.trial_feedback.can_email_support",
 	"lms.lms.utils.get_assessments",
 	"lms.lms.utils.get_assignment",
 	"lms.lms.utils.get_batch_chart_data",
@@ -138,13 +142,39 @@ READ_ONLY_ENDPOINTS = (
 	"lms.lms.utils.get_related_courses",
 	"lms.lms.utils.get_reviews",
 	"lms.lms.utils.get_roles",
+	"lms.lms.utils.serve_discussion_resource",
 	"lms.raven_provider.get_raven_setup",
+	# Courses built with AI and the home pages: reads. found_material and outcome_state also
+	# record the flow server's latest turns, which the caller cannot steer; source_file opens a
+	# cited document from a link, so it must stay a GET.
+	"lms.lms.ai.api.ai_course_summary",
+	"lms.lms.ai.api.ai_providers",
+	"lms.lms.ai.api.course_learner_summary",
+	"lms.lms.ai.api.current_course_name",
+	"lms.lms.ai.api.example_content",
+	"lms.lms.ai.api.found_material",
+	"lms.lms.ai.api.get_ai_course",
+	"lms.lms.ai.api.my_course_summary",
+	"lms.lms.ai.api.outcome_state",
+	"lms.lms.ai.api.roleplay_points",
+	# A lesson transcript from Flow, read with the session's read permission.
+	"lms.lms.ai.api.session_entries",
+	"lms.lms.ai.api.source_excerpt",
+	"lms.lms.ai.api.source_file",
+	"lms.lms.ai.api.speech_providers",
+	"lms.lms.ai.api.spoken_names",
+	"lms.lms.ai.api.transcription_available",
+	"lms.lms.home.admin_home",
+	"lms.lms.home.discover_home",
+	"lms.lms.home.my_learning_home",
 )
 
 # Writes on GET because something outside LMS makes the request.
 GET_WRITERS = (
 	# Google's OAuth redirect lands here as a GET; the pending sign-in state guards it.
 	"lms.lms.api.google_calendar_callback",
+	# The voice server checks a pass request here; the one-time code is used up on the first answer.
+	"lms.lms.ai.voice.confirm_code",
 )
 
 # Spot checks that the derived set really holds the mutating endpoints.

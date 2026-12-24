@@ -64,8 +64,6 @@
 import { call, createResource, FormControl, toast } from 'frappe-ui'
 import type { FrappeResourceError } from 'frappe-ui'
 import { computed, inject, onMounted, reactive, ref, watch } from 'vue'
-import { useOnboarding } from '@framework/ui/components/Onboarding/index'
-import { seesOnboarding } from '@/utils/onboarding'
 import { useTelemetry } from '@framework/ui/telemetry/index'
 import RoleSwitches from '@/components/Controls/RoleSwitches.vue'
 import FormSkeleton from '@/components/Skeletons/FormSkeleton.vue'
@@ -82,13 +80,12 @@ import {
 import { cleanError } from '@/utils'
 import type { Resource, SessionUser } from '@/types'
 
-type MemberRow = { name: string; roles?: string[] }
+type MemberRow = { name: string; email: string; roles?: string[] }
 
 const props = defineProps<{ memberID: string }>()
 
 const user = inject<SessionUser>('$user')!
 const { capture } = useTelemetry()
-const { updateOnboardingStep } = useOnboarding('learning')
 
 // House style for a route that serves both create and edit
 // (`/job-opening/:jobName/edit`, JobForm.vue:147-149).
@@ -128,7 +125,7 @@ const ROLE_MAP = Object.fromEntries(
 ) as Record<MemberRoleKey, string>
 
 const member = reactive({
-	email: isEdit.value ? props.memberID : '',
+	email: '',
 	first_name: '',
 	last_name: '',
 })
@@ -167,6 +164,7 @@ const memberRow = computed<MemberRow | null>(() =>
 watch(
 	memberRow,
 	(found) => {
+		if (found) member.email = found.email
 		const current = found?.roles ?? []
 		for (const key of Object.keys(ROLE_MAP) as (keyof typeof roles)[]) {
 			roles[key] = current.includes(ROLE_MAP[key])
@@ -218,7 +216,6 @@ const addMember = async () => {
 
 		await assignRoles(created.name)
 
-		if (seesOnboarding(user.data)) updateOnboardingStep('invite_students')
 		capture('user_added')
 		toast.success(__('Member added successfully'))
 		reloadMembers()

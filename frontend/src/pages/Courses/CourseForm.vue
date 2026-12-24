@@ -12,7 +12,10 @@
 			/>
 		</SettingsGroup>
 
-		<CoursePublishSettings />
+		<!-- A course built with AI adds how it teaches and what passing means, after Access. -->
+		<CoursePublishSettings>
+			<slot />
+		</CoursePublishSettings>
 
 		<PeopleGroup
 			:modelValue="form.resource.doc.people ?? []"

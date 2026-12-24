@@ -14,6 +14,10 @@ app_email = "jannat@frappe.io"
 app_license = "AGPL"
 required_apps = ["frappe/payments"]
 
+# Frappe gives new users a random ID. The tests still use a user's email as their ID, so new
+# test users keep it; see frappe/frappe#47933.
+email_as_user_id_in_tests = True
+
 
 def get_lms_path():
 	"""Bench-wide: read once at import. Set lms_path in common_site_config.json."""
@@ -71,7 +75,10 @@ web_include_js = []
 # ------------
 
 # before_install = "lms.install.before_install"
-after_install = "lms.install.after_install"
+after_install = [
+	"lms.install.after_install",
+	"lms.lms.connector.ensure_gateway_client",
+]
 after_sync = "lms.install.after_sync"
 before_uninstall = "lms.install.before_uninstall"
 # On Frappe Cloud, the owner's first login finishes the desk wizard from the region saved at
@@ -88,12 +95,18 @@ user_invitation = {
 }
 after_migrate = [
 	"lms.lms.doctype.lms_payment.lms_payment.add_unique_payment_id_constraint",
+	"lms.lms.ai.setup.ensure_learner_access",
+	# Agent prompts and tool lists live in code; a deploy must roll them out without an admin action.
+	"lms.lms.ai.setup.refresh_agents",
 	# Also on migrate, not only after_sync. Both seeders are create-if-absent, and
 	# running the sidebar one on fresh installs alone means a fourteenth built-in
 	# added to `standard_sidebar_items` later never reaches a site that has
 	# already run the v2_0 patch -- which is what its own docstring promises.
 	"lms.lms.sidebar.seed_sidebar_items",
 	"lms.lms.docperm_shadow.warn_about_shadowed_permlevels",
+	# Also on migrate: a site that already has Learning gets the client from an update, and a
+	# changed `mcp_gateway_url` is picked up. It returns early when the client is current.
+	"lms.lms.connector.ensure_gateway_client",
 ]
 
 # Desk Notifications
@@ -117,6 +130,7 @@ permission_query_conditions = {
 	"LMS Coupon": "lms.lms.permissions.coupon_query_conditions",
 	"LMS Certificate": "lms.lms.doctype.lms_certificate.lms_certificate.get_permission_query_conditions",
 	"LMS Live Class": "lms.lms.doctype.lms_live_class.lms_live_class.get_permission_query_conditions",
+	"LMS Live Class Participant": "lms.lms.doctype.lms_live_class_participant.lms_live_class_participant.get_permission_query_conditions",
 	"LMS Batch": "lms.lms.doctype.lms_batch.lms_batch.get_permission_query_conditions",
 	"LMS Program": "lms.lms.doctype.lms_program.lms_program.get_permission_query_conditions",
 	"Course Lesson": "lms.lms.doctype.course_lesson.course_lesson.get_permission_query_conditions",
@@ -140,6 +154,7 @@ has_permission = {
 	"LMS Lesson Note": "lms.lms.permissions.lesson_note_has_permission",
 	"LMS Coupon": "lms.lms.permissions.coupon_has_permission",
 	"LMS Live Class": "lms.lms.doctype.lms_live_class.lms_live_class.has_permission",
+	"LMS Live Class Participant": "lms.lms.doctype.lms_live_class_participant.lms_live_class_participant.has_permission",
 	"LMS Batch": "lms.lms.doctype.lms_batch.lms_batch.has_permission",
 	"LMS Program": "lms.lms.doctype.lms_program.lms_program.has_permission",
 	"LMS Certificate": "lms.lms.doctype.lms_certificate.lms_certificate.has_permission",
@@ -182,6 +197,7 @@ doc_events = {
 		"after_insert": "lms.lms.utils.handle_notifications",
 		"validate": "lms.lms.utils.validate_discussion_reply",
 	},
+	"Discussion Topic": {"validate": "lms.lms.utils.validate_discussion_topic"},
 	"Notification Log": {"on_change": "lms.lms.utils.publish_notifications"},
 	# One rule, two entry points: a child row whose stored parent is not the one it is
 	# being saved under answers to the parent it is leaving.
@@ -215,14 +231,25 @@ doc_events = {
 	"User": {
 		"validate": "lms.lms.user.validate_username_duplicates",
 		"before_insert": "lms.lms.user.add_lms_student_role",
+		"on_update": "lms.lms.user.update_copied_names",
 	},
 	# Product events for Pulse: one per step a site takes (see lms.lms.telemetry).
 	"LMS Course": {"on_update": "lms.lms.telemetry.course_saved"},
 	"Course Chapter": {"after_insert": "lms.lms.telemetry.chapter_created"},
-	"Course Lesson": {"after_insert": "lms.lms.telemetry.lesson_created"},
+	# A course built with AI from another course reads each lesson edit, so Lumi never teaches a stale copy.
+	"Course Lesson": {
+		"after_insert": "lms.lms.telemetry.lesson_created",
+		"on_update": "lms.lms.ai.course_material.lesson_changed",
+		"on_trash": "lms.lms.ai.course_material.lesson_changed",
+	},
 	"LMS Batch": {"on_update": "lms.lms.telemetry.batch_saved"},
 	"LMS Live Class": {"after_insert": "lms.lms.telemetry.live_class_created"},
-	"LMS Enrollment": {"after_insert": "lms.lms.telemetry.enrolled_in_course"},
+	# An AI course's score and pass date follow the learner's progress and quiz results.
+	"LMS Enrollment": {
+		"after_insert": "lms.lms.telemetry.enrolled_in_course",
+		"on_update": "lms.lms.ai.course_learning.learner_activity",
+	},
+	"LMS Quiz Submission": {"after_insert": "lms.lms.ai.course_learning.learner_activity"},
 	"LMS Batch Enrollment": {"after_insert": "lms.lms.telemetry.enrolled_in_batch"},
 	"LMS Certificate": {"after_insert": "lms.lms.telemetry.certificate_issued"},
 	"LMS Settings": {"on_update": "lms.lms.telemetry.payment_gateway_saved"},
@@ -240,8 +267,10 @@ scheduler_events = {
 		"lms.lms.doctype.lms_certificate_request.lms_certificate_request.mark_eval_as_completed",
 		"lms.lms.doctype.lms_live_class.lms_live_class.update_attendance",
 		"lms.lms.day1_email.send_day1_email",
+		"lms.lms.ai.voice.keep_pass_fresh",
 	],
 	"daily": [
+		"lms.lms.ai.about_learner.forget_expired",
 		"lms.job.doctype.job_opportunity.job_opportunity.update_job_openings",
 		"lms.lms.doctype.lms_payment.lms_payment.send_payment_reminder",
 		"lms.lms.doctype.lms_batch.lms_batch.send_batch_start_reminder",
@@ -414,4 +443,15 @@ standard_sidebar_items = [
 	{"name1": "quizzes", "is_standard": 1, "item_type": "Built-in"},
 	{"name1": "assignments", "is_standard": 1, "item_type": "Built-in"},
 	{"name1": "programming_exercises", "is_standard": 1, "item_type": "Built-in"},
+]
+
+# Kept when the site cache is cleared, as renaming a course does: a learner's place in a lesson
+# or role-play, material being read, what Flow drafted or found, and where a renamed course went.
+persistent_cache_keys = [
+	"lms:*",
+	"lms_reading_*",
+	"lms_course_reading:*",
+	"lms_course_outcome:*",
+	"lms_check_rewritten:*",
+	"lms_course_found_material:*",
 ]

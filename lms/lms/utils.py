@@ -4,7 +4,8 @@ import json
 import re
 import time
 from datetime import date, datetime
-from urllib.parse import quote, urlsplit
+from html import escape, unescape
+from urllib.parse import quote, unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 import frappe
@@ -15,6 +16,7 @@ from frappe.desk.doctype.dashboard_chart.dashboard_chart import get_result
 from frappe.desk.doctype.notification_log.notification_log import make_notification_logs
 from frappe.desk.notifications import extract_mentions
 from frappe.model.document import Document
+from frappe.query_builder.functions import Locate
 from frappe.rate_limiter import rate_limit
 from frappe.utils import (
 	add_months,
@@ -25,11 +27,13 @@ from frappe.utils import (
 	fmt_money,
 	format_datetime,
 	get_datetime,
+	get_email_address,
 	get_frappe_version,
 	get_fullname,
 	get_system_timezone,
 	get_time,
 	get_url,
+	get_user_by_email,
 	getdate,
 	nowtime,
 	rounded,
@@ -214,9 +218,9 @@ def create_user(
 	ignore_permissions=False,
 ):
 	validate_email_address(email, True)
-	existing_user = frappe.db.exists("User", email)
+	existing_user = get_user_by_email(email)
 	if existing_user:
-		return frappe.get_doc("User", email)
+		return frappe.get_doc("User", existing_user)
 
 	first_name, last_name, full_name = process_user_names(first_name, last_name, full_name)
 	user_doc = create_user_document(
@@ -316,8 +320,20 @@ def get_lesson_details(chapter: dict, progress: bool = False):
 	return lessons
 
 
+# The parts of an AI course's lessons, by their block type.
+AI_LESSON_ICONS = {
+	"lumi": "icon-lumi",
+	"roleplay": "icon-roleplay",
+	"scenario": "icon-scenario",
+	"finish": "icon-finish",
+}
+
+
 def get_lesson_icon(body: str, content: str):
+	from lms.lms.embeds import get_embed_config, is_tracked_video_block
+
 	if content:
+		config = get_embed_config()
 		for block in get_editorjs_blocks(content):
 			data = block.get("data") or {}
 			if block.get("type") == "upload" and (data.get("file_type") or "").lower() in [
@@ -328,16 +344,17 @@ def get_lesson_icon(body: str, content: str):
 			]:
 				return "icon-youtube"
 
-			if block.get("type") == "embed" and data.get("service") in [
-				"youtube",
-				"vimeo",
-				"cloudflareStream",
-				"bunnyStream",
-			]:
+			if is_tracked_video_block(block, config):
 				return "icon-youtube"
 
 			if block.get("type") == "quiz":
-				return "icon-quiz"
+				# An AI course's check is a quiz drafted with the course.
+				drafted = data.get("quiz") and frappe.db.get_value(
+					"LMS Quiz", data["quiz"], "drafted_for_course"
+				)
+				return "icon-check" if drafted else "icon-quiz"
+			if block.get("type") in AI_LESSON_ICONS:
+				return AI_LESSON_ICONS[block["type"]]
 			if block.get("type") == "assignment":
 				return "icon-assignment"
 			if block.get("type") == "program":
@@ -361,6 +378,7 @@ LESSON_PRIVATE_MEDIA_ENDPOINT = (
 QUESTION_PRIVATE_MEDIA_ENDPOINT = (
 	"/api/method/lms.lms.doctype.lms_question.lms_question.serve_question_resource?file_url="
 )
+DISCUSSION_PRIVATE_MEDIA_ENDPOINT = "/api/method/lms.lms.utils.serve_discussion_resource?file_url="
 
 
 def rewrite_private_media(content: str, endpoint: str | None = None) -> str:
@@ -393,6 +411,29 @@ def _readable_json(content: str) -> str:
 		return content
 
 
+def rewrite_private_media_links(html: str, endpoint: str) -> str:
+	"""rewrite_private_media for free-form HTML. Only src and href values change, so a
+	private URL shown as text cannot swallow the markup after it."""
+	if not html:
+		return html
+	return re.sub(
+		r'(\b(?:src|href)=")(/private/files/[^"]+)"',
+		lambda match: f'{match.group(1)}{endpoint}{quote(unescape(match.group(2)))}"',
+		html,
+	)
+
+
+def restore_private_media_links(html: str, endpoint: str) -> str:
+	"""Undo rewrite_private_media_links, for HTML edited in place from what a reader was sent."""
+	if not html:
+		return html
+	return re.sub(
+		r'(\b(?:src|href)=")' + re.escape(endpoint) + r'([^"]+)"',
+		lambda match: f'{match.group(1)}{escape(unquote(match.group(2)))}"',
+		html,
+	)
+
+
 def get_instructors(doctype: str, docname: str):
 	CourseInstructor = frappe.qb.DocType("Course Instructor")
 	User = frappe.qb.DocType("User")
@@ -420,11 +461,12 @@ def get_public_instructors(doctype: str, docname: str) -> list:
 
 
 def hide_user_emails(rows: list, *fields: str) -> list:
-	"""A User's name is their login email. Drop each of `fields` that names another
-	user, whatever the caller's roles; the caller keeps their own."""
+	"""Drop each of `fields` that names another user by ID or email, whatever the
+	caller's roles; the caller keeps their own."""
+	own = {frappe.session.user, frappe.utils.get_email_address()}
 	for row in rows:
 		for field in fields:
-			if row.get(field) != frappe.session.user:
+			if row.get(field) not in own:
 				row.pop(field, None)
 	return rows
 
@@ -490,7 +532,7 @@ def answers_as_student(doctype: str):
 
 
 # nosemgrep: security.guest-whitelisted-method - pre-existing grant, unchanged by this branch; the endpoint gates itself (guests get [] unless guest access is on and the course is published). Flagged only because semgrep ci re-scans the whole function when its body changes.
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(list)
 def get_reviews(course: str):
@@ -968,7 +1010,7 @@ MAX_CHART_PERIODS = 366
 
 
 # nosemgrep: security.guest-whitelisted-method - pre-existing grant; this branch narrows it to the Statistics charts. Flagged only because the body changed.
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(list)
 def get_chart_data(
@@ -1082,7 +1124,7 @@ def get_chart_details(
 
 
 # nosemgrep: security.guest-whitelisted-method - pre-existing grant, unchanged by this branch; guests are served only when guest access is on. Flagged only because the body changed.
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(list)
 def get_course_completion_data():
@@ -1376,7 +1418,7 @@ def get_billing_country(country: str | None = None) -> str | None:
 
 	address_country = frappe.get_all(
 		"Address",
-		filters={"email_id": frappe.session.user},
+		filters={"email_id": get_email_address()},
 		pluck="country",
 		order_by="creation desc",
 		limit=1,
@@ -1460,6 +1502,7 @@ BATCH_LIST_FILTERS = frozenset(
 		"category",
 		"certification",
 		"enrolled",
+		"created",
 		"start_date",
 		"end_date",
 		"published",
@@ -1525,7 +1568,8 @@ def resolve_page_length(limit_page_length=None, default: int = DEFAULT_PAGE_LENG
 	return min(max(page_length, 1), MAX_PAGE_LENGTH)
 
 
-@frappe.whitelist(allow_guest=True)  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(list)
 def get_courses(
@@ -1536,6 +1580,9 @@ def get_courses(
 	filters = check_list_filters(filters, COURSE_LIST_FILTERS)
 	if order_by not in COURSE_LIST_ORDERS:
 		order_by = "enrollments desc"
+	# Every sort ties (no enrollments, no rating); without a tie-breaker the order,
+	# and so what each page holds, changes between requests.
+	order_by = f"{order_by}, name asc"
 
 	self_scoped = is_self_scoped(filters)
 	filters, or_filters, show_featured = update_course_filters(filters)
@@ -1577,7 +1624,8 @@ def get_courses(
 	return courses
 
 
-@frappe.whitelist(allow_guest=True)  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(int)
 def get_course_count(filters: dict = None) -> int:
@@ -1628,21 +1676,70 @@ def as_filter_conditions(filters: dict) -> list:
 
 
 # nosemgrep: security.guest-whitelisted-method - pre-existing grant, unchanged by this branch; guests are served only when guest access is on. Flagged only because the body changed.
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(list)
-def get_course_categories() -> list:
-	"""Returns the full, unfiltered list of categories used by published courses."""
-	return get_published_categories("LMS Course")
+def get_course_categories(filters: dict | None = None) -> list:
+	"""The categories of the courses a list tab holds, from the filters `get_courses` takes.
+	Without filters, every category used by published courses."""
+	if filters is None:
+		return get_published_categories("LMS Course")
+	filters = _without_category(check_list_filters(filters, COURSE_LIST_FILTERS))
+	self_scoped = is_self_scoped(filters)
+	filters, or_filters, show_featured = update_course_filters(filters)
+	if show_featured:
+		filters.pop("featured", None)  # the live tab leads with its featured courses
+	restrict_to_published(filters, self_scoped)
+	return category_options(
+		frappe.get_all(
+			"LMS Course",
+			filters={**filters, "category": ["is", "set"]},
+			or_filters=or_filters,
+			pluck="category",
+			distinct=True,
+			limit_page_length=0,
+		)
+	)
+
+
+def _without_category(filters: dict) -> dict:
+	"""A list's filters without the chosen category or the search, which the chips do not follow."""
+	return {key: value for key, value in filters.items() if key not in ("category", "title")}
+
+
+def category_options(categories: list[str]) -> list:
+	"""Categories as chip options, sorted, after a clear option."""
+	return [{"label": "", "value": None}] + [
+		{"label": category, "value": category} for category in sorted(set(categories))
+	]
 
 
 # nosemgrep: security.guest-whitelisted-method - the batch list's own guest grant; guests are served only when guest access is on, and only category names of published batches.
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(list)
-def get_batch_categories() -> list:
-	"""Returns the full, unfiltered list of categories used by published batches."""
-	return get_published_categories("LMS Batch")
+def get_batch_categories(filters: dict | None = None) -> list:
+	"""The categories of the batches a list tab holds, from the filters `get_batches` takes.
+	Without filters, every category used by published batches."""
+	if filters is None:
+		return get_published_categories("LMS Batch")
+	filters = _without_category(check_list_filters(filters, BATCH_LIST_FILTERS))
+	self_scoped = is_self_scoped(filters)
+	update_batch_filters(filters)
+	restrict_to_published(filters, self_scoped)
+	# Today's batches fall in a tab by the time of day, as the list settles them.
+	conditions = exclude_batches_the_clock_decides(filters)
+	if isinstance(conditions, dict):
+		conditions = as_filter_conditions(conditions)
+	return category_options(
+		frappe.get_all(
+			"LMS Batch",
+			filters=[*conditions, ["category", "is", "set"]],
+			pluck="category",
+			distinct=True,
+			limit_page_length=0,
+		)
+	)
 
 
 def get_published_categories(doctype: str) -> list:
@@ -1765,18 +1862,21 @@ def get_featured_courses(
 
 
 def get_course_content_stats(course: str) -> dict:
-	"""Counts quiz blocks across a course's lessons."""
+	"""Counts a course's lessons and the quiz blocks across them. The lesson count is read live:
+	the course's stored count waits for the hourly statistics job after a lesson is added."""
 	quiz_count = 0
+	lessons = 0
 
 	for chapter in get_chapters(course):
 		lesson_rows = frappe.get_all("Lesson Reference", {"parent": chapter.name}, ["lesson"])
+		lessons += len(lesson_rows)
 		for row in lesson_rows:
 			content = frappe.db.get_value("Course Lesson", row.lesson, "content")
 			for block in get_editorjs_blocks(content):
 				if block.get("type") == "quiz":
 					quiz_count += 1
 
-	return {"quiz_count": quiz_count}
+	return {"quiz_count": quiz_count, "lessons": lessons}
 
 
 def get_course_fields():
@@ -1807,10 +1907,16 @@ def get_course_fields():
 		"lessons",
 		"enrollments",
 		"rating",
+		# A course built with AI: its page shows a Plan tab, and its card what passing takes.
+		"built_with_ai",
+		"estimated_minutes",
+		"require_passing_score",
+		"passing_score",
 	]
 
 
-@frappe.whitelist(allow_guest=True)  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(dict)
 @answers_as_student("LMS Course")
@@ -1903,7 +2009,9 @@ def get_categorized_courses(courses: list) -> dict:
 	}
 
 
-@frappe.whitelist(allow_guest=True)  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+# No rate limit: learners load this on every lesson, and a per-IP limit would block teams behind one IP.
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"], rate_limit=None)
 @guest_access_required(list)
 @answers_as_student("LMS Course")
 def get_course_outline(course: str, progress: bool = False, student_view: str | None = None) -> list:
@@ -2170,7 +2278,8 @@ def _gate_redirect(course: str) -> dict:
 	}
 
 
-@frappe.whitelist(allow_guest=True)  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(dict)
 @answers_as_student("LMS Course")
@@ -2277,6 +2386,10 @@ def get_lesson(course: str, chapter: int, lesson: int, student_view: str | None 
 	if not is_instructor:
 		lesson_details.instructor_content = None
 		lesson_details.instructor_notes = None
+		# A scenario's right answer and a role-play's rubric stay on the server.
+		from lms.lms.ai.course_learning import learner_content
+
+		lesson_details.content = learner_content(lesson_details.content)
 
 	if frappe.session.user == "Guest":
 		progress = 0
@@ -2357,7 +2470,8 @@ def can_view_batch(batch: str) -> bool:
 	return can_author_batch(batch)
 
 
-@frappe.whitelist(allow_guest=True)  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(dict)
 @answers_as_student("LMS Batch")
@@ -2572,6 +2686,12 @@ def get_quiz_with_questions(quiz: str, student_view: str | None = None) -> dict:
 	privileged = not student_view and bool(PRIVILEGED_ROLES & set(frappe.get_roles()))
 	withhold_questions = bool(reason) and not privileged
 
+	# Kept when the questions are withheld: the attempt history needs it to show
+	# instructor-graded scores as pending.
+	quiz_doc["is_open_ended"] = any(
+		row.get("type") == "Open Ended" for row in quiz_doc.get("questions") or []
+	)
+
 	questions_by_name = {}
 	if withhold_questions:
 		# Child rows only hold question names / marks; clearing them plus the
@@ -2604,8 +2724,26 @@ def get_quiz_with_questions(quiz: str, student_view: str | None = None) -> dict:
 					child["question_detail"] = rewrite_private_media(
 						child["question_detail"], QUESTION_PRIVATE_MEDIA_ENDPOINT
 					)
+		if not privileged:
+			_keep_personal_questions(quiz_doc, questions_by_name)
 
 	return {"quiz": quiz_doc, "questions_by_name": questions_by_name}
+
+
+def _keep_personal_questions(quiz_doc: dict, questions_by_name: dict) -> None:
+	"""An AI course's check shows each learner the questions picked for them; the browser's own
+	shuffle and limit then keep exactly that set."""
+	from lms.lms.ai.quiz_pick import personal_questions
+
+	picked = personal_questions(quiz_doc, frappe.session.user)
+	if picked is None:
+		return
+	# Each attempt gets a fresh pick, so the page asks again before a retake.
+	quiz_doc["personal_pick"] = 1
+	quiz_doc["questions"] = [row for row in quiz_doc["questions"] if row.get("question") in picked]
+	for name in list(questions_by_name):
+		if name not in picked:
+			questions_by_name.pop(name)
 
 
 def _rewrite_question_private_media(row: dict) -> dict:
@@ -2644,7 +2782,7 @@ def get_assignment(name: str) -> dict:
 
 
 # nosemgrep: security.guest-whitelisted-method - pre-existing grant, unchanged by this branch; guests are served only when guest access is on. Flagged only because the body changed.
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(list)
 @answers_as_student("LMS Batch")
@@ -2806,7 +2944,6 @@ def get_batch_student_progress(member: str, batch: str) -> dict:
 
 	details = get_batch_student_details(member)
 	calculate_student_progress(batch, details)
-	details.pop("email", None)
 	return hide_user_emails([details], "name")[0]
 
 
@@ -2913,7 +3050,7 @@ def get_batch_student_details(student: str) -> dict:
 	details = frappe.db.get_value(
 		"User",
 		student,
-		["full_name", "email", "username", "last_active", "user_image", "name"],
+		["full_name", "username", "last_active", "user_image", "name"],
 		as_dict=True,
 	)
 	details.last_active = format_datetime(details.last_active, "dd MMM YY")
@@ -2950,7 +3087,7 @@ def calculate_course_progress(batch_courses: list, details: dict):
 	for course in batch_courses:
 		progress = (
 			frappe.db.get_value(
-				"LMS Enrollment", {"course": course.course, "member": details.email}, "progress"
+				"LMS Enrollment", {"course": course.course, "member": details.name}, "progress"
 			)
 			or 0
 		)
@@ -2969,7 +3106,7 @@ def calculate_assessment_progress(assessments: list, details: dict):
 	for assessment in assessments:
 		title = frappe.db.get_value(assessment.assessment_type, assessment.assessment_name, "title")
 		assessment_info = has_submitted_assessment(
-			assessment.assessment_name, assessment.assessment_type, details.email
+			assessment.assessment_name, assessment.assessment_type, details.name
 		)
 		assessment_info.title = title
 		details.assessments.append(assessment_info)
@@ -3153,8 +3290,75 @@ def get_discussion_replies(topic: str):
 
 	for reply in replies:
 		reply.user = frappe.db.get_value("User", reply.owner, ["full_name", "user_image"], as_dict=True)
+		reply.reply = rewrite_private_media_links(reply.reply, DISCUSSION_PRIVATE_MEDIA_ENDPOINT)
 
 	return hide_user_emails(replies, "owner")
+
+
+# Same ceiling as the lesson and quiz media endpoints: one hit per image, often behind a
+# shared NAT, and a 429 shows only as a broken image.
+@frappe.whitelist()
+@rate_limit(limit=20000, seconds=60 * 60)
+def serve_discussion_resource(file_url: str):
+	"""Stream a private image from a discussion reply to anyone who can read the discussion.
+	Only replies written by the uploader count, so pasting someone else's private file URL
+	into a reply does not open it."""
+	from lms.lms.doctype.course_lesson.course_lesson import _download_name, _serve_private_file
+
+	frappe.has_permission("Discussion Reply", "read", throw=True)
+	if not isinstance(file_url, str):
+		frappe.throw(_("file_url must be a string"))
+
+	file_url = unquote(file_url)
+	if ".." in file_url or not file_url.startswith("/private/files/"):
+		frappe.throw(_("Invalid file path"))
+
+	uploads = frappe.get_all(
+		"File",
+		filters={"file_url": file_url, "is_private": 1},
+		fields=["owner", "file_name", "file_url"],
+		order_by="creation asc, name asc",
+	)
+	# The filter matches case-insensitively; the bytes on disk belong to one exact path.
+	uploads = [row for row in uploads if row.file_url == file_url]
+	if not uploads:
+		deny_discussion_resource(file_url, "no matching private file")
+		raise frappe.PermissionError
+
+	# Frappe stores identical files once, so people who upload the same image share its URL.
+	topics = get_topics_citing_upload(file_url, {upload.owner for upload in uploads})
+	if not any(can_access_topic(topic.reference_doctype, topic.reference_docname) for topic in topics):
+		deny_discussion_resource(file_url, "no readable discussion cites the file")
+		raise frappe.PermissionError
+
+	relative_path = file_url.removeprefix("/private")
+	return _serve_private_file(relative_path, _download_name(uploads[0].file_name, relative_path))
+
+
+def get_topics_citing_upload(file_url: str, uploaders: set[str]) -> list[dict]:
+	Reply = frappe.qb.DocType("Discussion Reply")
+	Topic = frappe.qb.DocType("Discussion Topic")
+	# Replies are stored as HTML, where an & in the URL is &amp;.
+	cited_url = escape(file_url, quote=False)
+	replies = (
+		frappe.qb.from_(Reply)
+		.join(Topic)
+		.on(Topic.name == Reply.topic)
+		.select(Reply.reply, Topic.reference_doctype, Topic.reference_docname)
+		.where(Reply.owner.isin(list(uploaders)) & (Locate(cited_url, Reply.reply) > 0))
+		.run(as_dict=True)
+	)
+	# LOCATE ignores case on MariaDB, and Diagram.png and diagram.png are different files.
+	return [reply for reply in replies if cited_url in reply.reply]
+
+
+def deny_discussion_resource(file_url: str, reason: str):
+	frappe.logger("lms.security").warning(
+		"Discussion resource access denied: user=%s file_url=%s reason=%s",
+		frappe.session.user,
+		file_url,
+		reason,
+	)
 
 
 @frappe.whitelist()
@@ -3977,7 +4181,32 @@ def validate_program_enrollment(program: str):
 		frappe.throw(_("You cannot enroll in an unpublished program."))
 
 
-@frappe.whitelist(allow_guest=True)  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+# What a batch card shows. Every list that draws batch cards reads these.
+BATCH_CARD_FIELDS = [
+	"name",
+	"title",
+	"description",
+	"seat_count",
+	"paid_batch",
+	"amount",
+	"currency",
+	"enable_country_prices",
+	"start_date",
+	"end_date",
+	"start_time",
+	"end_time",
+	"timezone",
+	"published",
+	"category",
+	"certification",
+	"medium",
+	"allow_late_enrollment",
+	"last_enrollment_date",
+]
+
+
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(list)
 def get_batches(
@@ -3995,37 +4224,19 @@ def get_batches(
 	self_scoped = is_self_scoped(filters)
 	update_batch_filters(filters)
 	restrict_to_published(filters, self_scoped)
+	# Batches share start dates; the name keeps the order, and so each page, stable.
+	direction = "desc" if order_by.endswith("desc") else "asc"
+	order_by = f"start_date {direction}, name {direction}"
 
 	batches = frappe.get_all(
 		"LMS Batch",
-		filters=filters,
-		fields=[
-			"name",
-			"title",
-			"description",
-			"seat_count",
-			"paid_batch",
-			"amount",
-			"currency",
-			"enable_country_prices",
-			"start_date",
-			"end_date",
-			"start_time",
-			"end_time",
-			"timezone",
-			"published",
-			"category",
-			"certification",
-			"medium",
-			"allow_late_enrollment",
-			"last_enrollment_date",
-		],
+		filters=exclude_batches_the_clock_decides(filters),
+		fields=BATCH_CARD_FIELDS,
 		order_by=order_by,
 		start=start,
 		page_length=resolve_page_length(limit_page_length),
 	)
 
-	batches = filter_batches_based_on_start_time(batches, filters)
 	batches = get_batch_card_details(batches)
 	return batches
 
@@ -4039,16 +4250,25 @@ def update_batch_filters(filters: dict) -> None:
 		filters.update({"name": ["in", enrolled_batches]})
 		del filters["enrolled"]
 
+	if filters.get("created"):
+		created_batches = frappe.get_all(
+			"Course Instructor",
+			{"instructor": frappe.session.user, "parenttype": "LMS Batch"},
+			pluck="parent",
+		)
+		filters.update({"name": ["in", created_batches or [""]]})
+		del filters["created"]
 
-@frappe.whitelist(allow_guest=True)  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(int)
 def get_batch_count(filters: dict = None) -> int:
 	"""How many batches the same filters `get_batches` takes actually match.
 
 	The list footer cannot ask `frappe.client.get_count` for this: Active,
-	Upcoming and Archived turn on the time of day, and the query only settles
-	the date, so `filter_batches_based_on_start_time` decides the rest in Python.
+	Upcoming and Archived turn on the time of day, which `filters` cannot say.
 
 	Counted as two COUNTs rather than by fetching the rows and repeating that
 	pass over them: the endpoint is open to guests, so the work it does must not
@@ -4063,13 +4283,28 @@ def get_batch_count(filters: dict = None) -> int:
 
 	batch_type = get_batch_type(filters)
 	if batch_type:
-		total -= count_batches_the_clock_decides(filters, batch_type)
+		total -= count_matching("LMS Batch", clock_decided_conditions(filters, batch_type))
 
 	return total
 
 
-def count_batches_the_clock_decides(filters: dict, batch_type: str) -> int:
-	"""How many matching batches `filter_batches_based_on_start_time` drops.
+def exclude_batches_the_clock_decides(filters: dict) -> dict | list:
+	"""`filters` without the batches today's clock drops from the tab.
+
+	Excluded in the query, not after it: dropping rows from a page the database
+	already cut made the page short, which reads as the last page.
+	"""
+	batch_type = get_batch_type(filters)
+	if not batch_type:
+		return filters
+	dropped = frappe.get_all("LMS Batch", clock_decided_conditions(filters, batch_type), pluck="name")
+	if not dropped:
+		return filters
+	return [*as_filter_conditions(filters), ["name", "not in", dropped]]
+
+
+def clock_decided_conditions(filters: dict, batch_type: str) -> list:
+	"""The matching batches the time of day drops from a tab.
 
 	Only today's are ever in question. Every other date the query has already
 	settled. Upcoming drops the ones already under way; Archived, the ones still
@@ -4078,18 +4313,16 @@ def count_batches_the_clock_decides(filters: dict, batch_type: str) -> int:
 	still counts nothing today.
 	"""
 	if batch_type == "active":
-		already_ended = as_filter_conditions(filters) + [
+		return as_filter_conditions(filters) + [
 			["end_date", "=", getdate()],
 			["end_time", "<", nowtime()],
 		]
-		return count_matching("LMS Batch", already_ended)
 
 	started = "<" if batch_type == "upcoming" else ">="
-	conditions = as_filter_conditions(filters) + [
+	return as_filter_conditions(filters) + [
 		["start_date", "=", getdate()],
 		["start_time", started, nowtime()],
 	]
-	return count_matching("LMS Batch", conditions)
 
 
 def has_started_today(batch) -> bool:
@@ -4103,27 +4336,6 @@ def has_started_today(batch) -> bool:
 	if getdate(batch.start_date) != getdate():
 		return False
 	return to_timedelta(str(batch.start_time)) < to_timedelta(nowtime())
-
-
-def has_ended_today(batch) -> bool:
-	"""Whether a batch that ends today has already finished. Compared as times,
-	like `has_started_today`."""
-	if getdate(batch.end_date) != getdate():
-		return False
-	return to_timedelta(str(batch.end_time)) < to_timedelta(nowtime())
-
-
-def filter_batches_based_on_start_time(batches: list, filters: dict) -> list:
-	batchType = get_batch_type(filters)
-	if batchType == "upcoming":
-		batches = [batch for batch in batches if not has_started_today(batch)]
-	elif batchType == "archived":
-		batches = [
-			batch for batch in batches if getdate(batch.start_date) != getdate() or has_started_today(batch)
-		]
-	elif batchType == "active":
-		batches = [batch for batch in batches if not has_ended_today(batch)]
-	return batches
 
 
 def get_batch_type(filters: dict) -> str:
@@ -4203,7 +4415,7 @@ def get_palette(full_name: str) -> list:
 
 
 # nosemgrep: security.guest-whitelisted-method - pre-existing grant, unchanged by this branch; guests are served only when guest access is on. Flagged only because the body changed.
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 @rate_limit(limit=500, seconds=60 * 60)
 @guest_access_required(list)
 def get_related_courses(course: str) -> list:
@@ -4226,7 +4438,7 @@ def persona_captured():
 
 def validate_discussion_reply(doc: Document, method: str):
 	# Released frappe skips JSON-shaped HTML, and replies are mailed out as written.
-	doc.reply = sanitize_rich_text(doc.reply)
+	doc.reply = sanitize_rich_text(restore_private_media_links(doc.reply, DISCUSSION_PRIVATE_MEDIA_ENDPOINT))
 	topic = frappe.db.get_value(
 		"Discussion Topic", doc.topic, ["reference_doctype", "reference_docname"], as_dict=True
 	)
@@ -4239,6 +4451,14 @@ def validate_discussion_reply(doc: Document, method: str):
 
 	else:
 		frappe.throw(_("Replies can only be posted under a lesson or a batch."), frappe.PermissionError)
+
+
+def validate_discussion_topic(doc: Document, method: str):
+	# Readers are chosen by the lesson or batch, so a move shows other people's replies to new ones.
+	if not doc.is_new() and (
+		doc.has_value_changed("reference_doctype") or doc.has_value_changed("reference_docname")
+	):
+		frappe.throw(_("A discussion cannot be moved to another lesson or batch."), frappe.PermissionError)
 
 
 def validate_course_access(lesson: str):
@@ -4350,8 +4570,9 @@ def get_field_meta(doctype, fieldnames):
 
 
 def is_demo_course(course: str) -> bool:
-	title = frappe.db.get_value("LMS Course", course, "title")
-	return title == "A guide to Frappe Learning"
+	from lms.lms.telemetry import demo_course
+
+	return bool(course) and course == demo_course()
 
 
 def sanitize_editorjs(raw):

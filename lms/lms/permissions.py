@@ -45,6 +45,19 @@ COURSE_RECORD_MEMBER_FIELDS = {
 }
 
 
+LEARNING_ADMIN_ROLES = ("System Manager", "Moderator")
+
+
+def is_learning_admin(user: str | None = None) -> bool:
+	"""Whether the user runs Learning: builds skills, reads readiness, changes AI setup."""
+	return bool(set(LEARNING_ADMIN_ROLES) & set(frappe.get_roles(user or frappe.session.user)))
+
+
+def require_learning_admin(user: str | None = None) -> None:
+	if not is_learning_admin(user):
+		frappe.throw(_("Only Learning admins can do this."), frappe.PermissionError)
+
+
 def can_author_course(course: str, *, user: str | None = None) -> bool:
 	"""Who edits a course: a site administrator, a Moderator, its owner or an Editor
 	(mirrored into Course Instructor)."""
@@ -96,7 +109,7 @@ def course_has_permission(doc, ptype="read", user=None) -> bool:
 def course_query_conditions(user=None) -> str:
 	"""List-read counterpart of :func:`course_has_permission`'s read branch, as SQL."""
 	condition = _course_read_condition(user)
-	return _render(condition) if condition else ""
+	return render_condition(condition) if condition else ""
 
 
 def _course_read_condition(user=None):
@@ -122,7 +135,7 @@ def _course_read_condition(user=None):
 	)
 
 
-def _render(condition) -> str:
+def render_condition(condition) -> str:
 	return condition.get_sql(with_namespace=True, quote_char="`" if frappe.db.db_type == "mariadb" else '"')
 
 
@@ -165,7 +178,7 @@ def chapter_query_conditions(user=None) -> str:
 	chapter = frappe.qb.DocType("Course Chapter")
 	course = frappe.qb.DocType("LMS Course")
 	readable = frappe.qb.from_(course).select(course.name).where(condition)
-	return _render(chapter.course.isin(readable))
+	return render_condition(chapter.course.isin(readable))
 
 
 def can_author_batch(batch: str | None, *, user: str | None = None) -> bool:
@@ -236,6 +249,13 @@ def evaluator_role_reads_batch(batch: str | None, *, user: str | None = None) ->
 	if "Batch Evaluator" not in frappe.get_roles(user):
 		return False
 	return bool(frappe.db.get_value("LMS Batch", batch, "published"))
+
+
+def can_read_all_live_class_attendance(user: str | None = None) -> bool:
+	"""Site administrators, Moderators and Batch Evaluators read every class's attendance."""
+	user = user or frappe.session.user
+	roles = frappe.get_roles(user)
+	return is_site_administrator(user) or "Moderator" in roles or "Batch Evaluator" in roles
 
 
 def _is_course_editor(course: str | None, user: str) -> bool:
@@ -369,7 +389,7 @@ def course_record_query_conditions(user=None, doctype=None) -> str:
 		.where((instructor.instructor == member) & (instructor.parenttype == "LMS Course"))
 	)
 	condition = Bracket((getattr(record, member_field) == member) | record.course.isin(taught))
-	return _render(condition)
+	return render_condition(condition)
 
 
 def enrollment_has_permission(doc, ptype="read", user=None) -> bool:
@@ -396,7 +416,7 @@ def enrollment_query_conditions(user=None, doctype=None) -> str:
 	if not course_scope:
 		return ""
 	enrollment = frappe.qb.DocType("LMS Enrollment")
-	batch_scope = _render(Bracket(authored_batch_condition(enrollment.enrollment_from_batch, user)))
+	batch_scope = render_condition(Bracket(authored_batch_condition(enrollment.enrollment_from_batch, user)))
 	return f"({course_scope} or {batch_scope})"
 
 
@@ -417,7 +437,7 @@ def lesson_note_query_conditions(user=None, doctype=None) -> str:
 	if _course_read_condition(user) is None:
 		return ""
 	note = frappe.qb.DocType("LMS Lesson Note")
-	return _render(note.member == LiteralValue(frappe.db.escape(user)))
+	return render_condition(note.member == LiteralValue(frappe.db.escape(user)))
 
 
 def _unrestricted_coupon_access(user: str) -> bool:
@@ -523,7 +543,7 @@ def coupon_query_conditions(user=None) -> str:
 		.select(item.parent)
 	)
 	coupon = frappe.qb.DocType("LMS Coupon")
-	return _render(coupon.name.isin(authored_coupons))
+	return render_condition(coupon.name.isin(authored_coupons))
 
 
 def resolve_lesson_access(lesson: str, *, user: str | None = None) -> tuple[bool, bool]:
@@ -1212,7 +1232,7 @@ def _assessment_query_conditions(doctype: str, user: str | None = None) -> str:
 		return ""
 	assessment = frappe.qb.DocType(doctype)
 	condition = _assessment_reach_condition(doctype, assessment, user, include_members=True)
-	return _render(condition)
+	return render_condition(condition)
 
 
 def administrable_assessment_names(doctype: str, user: str | None = None) -> str:
@@ -1274,7 +1294,7 @@ def _assessment_submission_query_conditions(doctype: str, user: str | None = Non
 	)
 	for reviewable in _reviewable_submissions(doctype, assessment_doctype, field, user):
 		condition = condition | submission.name.isin(reviewable)
-	return _render(Bracket(condition))
+	return render_condition(Bracket(condition))
 
 
 def _reviewable_submissions(doctype: str, assessment_doctype: str, field: str, user: str) -> list:
@@ -1339,8 +1359,8 @@ def _evaluated_batch_course_submissions(doctype: str, user: str):
 
 
 def _evaluated_course_submissions(doctype: str, user: str):
-	"""The submissions whose member is enrolled in a course `user` is a Grader of,
-	with the enrolment's course for the placement joins."""
+	"""The submissions whose member is enrolled in a course `user` is a Grader of, and not
+	through a batch, with the enrolment's course for the placement joins."""
 	reviewed = frappe.qb.DocType(doctype).as_("reviewed")
 	enrollment = frappe.qb.DocType("LMS Enrollment")
 	course = frappe.qb.DocType("LMS Course")
@@ -1351,8 +1371,22 @@ def _evaluated_course_submissions(doctype: str, user: str):
 		.join(course)
 		.on((course.name == enrollment.course) & course.name.isin(_role_parents("LMS Course", GRADER, user)))
 		.select(reviewed.name)
+		.where(enrollment.course.notin(_batch_courses(reviewed.member)))
 	)
 	return query, reviewed, enrollment.course
+
+
+def _batch_courses(member):
+	"""The courses `member` takes in a batch, as a subquery: that batch's Graders grade them."""
+	enrollment = frappe.qb.DocType("LMS Batch Enrollment")
+	batch_course = frappe.qb.DocType("Batch Course")
+	return (
+		frappe.qb.from_(enrollment)
+		.join(batch_course)
+		.on((batch_course.parent == enrollment.batch) & (batch_course.parenttype == "LMS Batch"))
+		.select(batch_course.course)
+		.where(enrollment.member == member)
+	)
 
 
 def _through_a_lesson_placement(
@@ -1572,12 +1606,14 @@ def _batch_course_evaluator_reach(doctype: str, name: str, member: str, user: st
 
 
 def _course_evaluator_reach(doctype: str, name: str, member: str, user: str) -> bool:
-	"""`user` grades a course `member` is enrolled in whose student-visible lesson
-	places this assessment."""
+	"""`user` grades a course `member` is enrolled in, and not through a batch, whose
+	student-visible lesson places this assessment."""
 	courses = set(_course_placements(doctype, name))
 	if not courses:
 		return False
-	return bool(_enrolled_in(_graded_courses(user, courses), member))
+	enrolled = _enrolled_in(_graded_courses(user, courses), member)
+	in_a_batch = _batch_courses(LiteralValue(frappe.db.escape(member))).run(pluck=True)
+	return bool(enrolled - set(in_a_batch))
 
 
 def _graded_courses(user: str, courses: set) -> set:

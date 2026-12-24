@@ -1,23 +1,26 @@
 <template>
-	<InviteStep
-		:roles="roles"
-		default-role="LMS Student"
-		:first-role="firstRole"
-		:send="send"
-		:labels="labels"
-		:can-go-back="canGoBack"
-		@invitees="(people) => emit('invitees', people)"
-		@done="finish"
-		@skip="emit('skip')"
-		@back="emit('back')"
-	/>
+	<div ref="root" @input="reportTyping" @click="reportTypingSoon">
+		<!-- The step reports an email only once it is valid; the preview opens on the first key. -->
+		<InviteStep
+			:roles="roles"
+			default-role="LMS Student"
+			:first-role="firstRole"
+			:send="send"
+			:labels="labels"
+			:can-go-back="canGoBack"
+			@invitees="(people) => emit('invitees', people)"
+			@done="finish"
+			@skip="emit('skip')"
+			@back="emit('back')"
+		/>
+	</div>
 </template>
 
 <script setup>
 import { toast } from 'frappe-ui'
 import { InviteStep } from '@framework/ui/components/SetupFlow/index'
 import { useInviteUser } from '@framework/ui/components/InviteUser/index'
-import { useOnboarding } from '@framework/ui/components/Onboarding/index'
+import { nextTick, onBeforeUnmount, ref } from 'vue'
 import { getLmsBasePath } from '@/utils/basePath'
 
 defineProps({
@@ -25,7 +28,23 @@ defineProps({
 	/** The first row's role: who the owner most likely needs first, from their goal. */
 	firstRole: { type: String, default: 'Course Creator' },
 })
-const emit = defineEmits(['done', 'skip', 'back', 'invitees'])
+const emit = defineEmits(['done', 'skip', 'back', 'invitees', 'typing'])
+
+const root = ref(null)
+const reportTyping = () =>
+	emit(
+		'typing',
+		[...(root.value?.querySelectorAll('input[type=email]') || [])].some(
+			(input) => input.value.trim()
+		)
+	)
+// Removing a row is a click, not an input.
+const reportTypingSoon = () => nextTick(reportTyping)
+// The rows start empty when the step opens again, so the preview must too.
+onBeforeUnmount(() => {
+	emit('typing', false)
+	emit('invitees', [])
+})
 
 const roles = [
 	{ label: __('Student'), value: 'LMS Student' },
@@ -56,7 +75,6 @@ const labels = {
 }
 
 // The checklist is set up when the app's sidebar mounts after setup; the step waits for it.
-const onboarding = useOnboarding('learning')
 const { invite } = useInviteUser({
 	appName: 'lms',
 	redirectPath: `/${getLmsBasePath()}`,
@@ -73,7 +91,6 @@ async function send(role, emails) {
 function finish(result) {
 	if (result.invited) {
 		toast.success(__('{0} invited', [result.invited]))
-		onboarding?.updateOnboardingStep('invite_students')
 	}
 	emit('done', result)
 }

@@ -73,7 +73,7 @@ async function createOutline(
  */
 export function useCourseDraft(
 	instructor: string | null,
-	onCreated: (name: string) => void,
+	onCreated?: (name: string) => void,
 	/** The primary currency a new course is priced in. */
 	currency?: string
 ): CourseDraft {
@@ -133,6 +133,8 @@ export function useCourseDraft(
 		meta,
 		markDirty: () => {},
 		isDirty: ref(true),
+		// A course not made yet has no name to be renamed from.
+		setAside: () => {},
 		draftChapters,
 	}
 	provide(COURSE_FORM, form)

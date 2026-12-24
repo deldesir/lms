@@ -20,21 +20,16 @@
 				<Badge :theme="course.data?.published ? 'green' : 'amber'">
 					{{ course.data?.published ? __('Published') : __('Draft') }}
 				</Badge>
+				<Badge v-if="isExampleCourse(courseName)" theme="gray">
+					{{ __('Example') }}
+				</Badge>
 			</template>
 			<Badge v-else-if="course.data?.published" theme="green">
 				{{ __('Published') }}
 			</Badge>
 		</template>
 		<template #actions="{ tab }">
-			<template v-if="isFormTab(tab?.key)">
-				<CourseHeaderActions
-					:course="course"
-					:actions="actions"
-					:canPublish="Boolean(user.data?.is_moderator)"
-					@studentView="openStudentView"
-				/>
-				<FormSaveButton v-if="isMobile" :form="form" />
-			</template>
+			<!-- First, so an AI course's Publish stays at the end. -->
 			<template v-if="tab?.key === 'editor' && editorSelected">
 				<Tooltip
 					v-if="isMobile && courseEditorRef?.lessonHasVideo"
@@ -73,6 +68,36 @@
 					</template>
 					{{ __('Student View') }}
 				</Button>
+			</template>
+			<template v-if="builtWithAI">
+				<!-- On the Content tab the open lesson's own Student View stands in for it. -->
+				<HeaderButton
+					v-if="!(tab?.key === 'editor' && editorSelected)"
+					:label="__('Student view')"
+					icon="lucide-eye"
+					@click="openStudentView"
+				/>
+				<Button
+					v-if="!course.data?.published"
+					variant="solid"
+					:loading="publishing"
+					@click="publishAI"
+				>
+					{{ __('Publish') }}
+				</Button>
+				<FormSaveButton
+					v-if="isMobile && tab?.key === 'settings'"
+					:form="form"
+				/>
+			</template>
+			<template v-else-if="isFormTab(tab?.key)">
+				<CourseHeaderActions
+					:course="course"
+					:actions="actions"
+					:canPublish="Boolean(user.data?.is_moderator)"
+					@studentView="openStudentView"
+				/>
+				<FormSaveButton v-if="isMobile" :form="form" />
 			</template>
 			<DashboardTabActions
 				v-if="isMobile && hasDashboardActions(tab?.key)"
@@ -220,12 +245,34 @@
 	/>
 </template>
 <script setup lang="ts">
-import { computed, inject, markRaw, provide, ref, watch } from 'vue'
+import { useExamples } from '@/composables/useExamples'
+import {
+	computed,
+	inject,
+	markRaw,
+	onBeforeUnmount,
+	provide,
+	ref,
+	watch,
+} from 'vue'
 import type { ComputedRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { Router } from 'vue-router'
-import { Badge, Button, createResource, Tooltip, usePageMeta } from 'frappe-ui'
+import {
+	Badge,
+	Button,
+	call,
+	createResource,
+	toast,
+	Tooltip,
+	usePageMeta,
+} from 'frappe-ui'
 import { sessionStore } from '@/stores/session'
+import {
+	COURSE_BUSY,
+	UNTITLED_COURSE,
+	moveToRenamedCourse,
+} from '@/utils/courseRename'
 import { useScreenSize } from '@/utils/composables'
 import TabbedDetailPage from '@/components/Layouts/pages/TabbedDetailPage.vue'
 import {
@@ -240,6 +287,9 @@ import ListSkeleton from '@/components/Skeletons/ListSkeleton.vue'
 import CourseDashboard from '@/pages/Courses/CourseDashboard.vue'
 import CourseEditor from '@/pages/Courses/CourseEditor.vue'
 import CourseForm from '@/pages/Courses/CourseForm.vue'
+import AICoursePlan from '@/components/Courses/AICoursePlan.vue'
+import AICourseSettings from '@/components/Courses/AICourseSettings.vue'
+import HeaderButton from '@/components/HeaderButton.vue'
 import LessonHelp from '@/components/LessonHelp.vue'
 import ExportAnalyticsDialog from '@/components/Dashboard/ExportAnalyticsDialog.vue'
 import DashboardTabActions from '@/components/Dashboard/DashboardTabActions.vue'
@@ -247,6 +297,7 @@ import CourseHeaderActions from '@/components/Courses/CourseHeaderActions.vue'
 import FormSaveButton from '@/components/InlineEdit/FormSaveButton.vue'
 import CourseStudentView from '@/components/Courses/CourseStudentView.vue'
 import { openFormRoute } from '@/composables/useFormRoute'
+import { takeFromServer } from '@/utils/courseForm'
 import { provideDashboardState } from '@/composables/dashboard/useDashboard'
 import { useCourseForm } from '@/composables/useCourseForm'
 import { unsavedChangesOf } from '@/composables/useRecordForm'
@@ -265,6 +316,7 @@ import {
 import type { CourseDetails, Resource, SessionUser } from '@/types'
 import { isInstructorOf } from '@/utils/instructors'
 import { useLoadingAnnouncement } from '@/utils/a11y'
+import { resourceErrorMessage } from '@/utils/resource'
 
 type Brand = { name?: string; logo?: string; favicon?: string }
 
@@ -358,41 +410,118 @@ const course = createResource({
 	auto: true,
 }) as Resource<CourseDetails | null>
 
-const tabs = computed<DetailTab[]>(() => [
+// A course built with AI: its plan, its dashboard and its settings, as the AI drafted them. Also
+// while the page checks whether a course that came back empty was renamed, so its AI tabs, and
+// what is typed in them, stay until the page moves.
+const checkingRename = ref(false)
+const isAICourse = computed<boolean>(() =>
+	Boolean(course.data?.built_with_ai && isAdmin.value)
+)
+const builtWithAI = computed<boolean>(
+	() => isAICourse.value || checkingRename.value
+)
+
+const aiTabs = (): DetailTab[] => [
 	{
-		key: 'overview',
+		key: 'plan',
 		label: __('Overview'),
-		component: markRaw(CourseOverview),
-		icon: 'lucide-list',
-		when: isAdmin.value,
+		component: markRaw(AICoursePlan),
+		icon: 'lucide-sparkles',
 		flow: true,
-		rendersHeading: true,
 	},
 	{
 		key: 'editor',
 		label: __('Content'),
 		component: markRaw(CourseEditor),
 		icon: 'lucide-book-open',
-		when: isAdmin.value,
 	},
 	{
 		key: 'dashboard',
 		label: __('Dashboard'),
 		component: markRaw(CourseDashboard),
 		icon: 'lucide-trending-up',
-		when: isAdmin.value,
 	},
 	{
 		key: 'settings',
 		label: __('Settings'),
-		component: markRaw(CourseForm),
-		icon: 'lucide-sliders-horizontal',
-		when: isAdmin.value,
+		component: markRaw(AICourseSettings),
+		icon: 'lucide-settings',
 		flow: true,
 	},
-])
+]
 
-watch(course, () => {
+const publishing = ref(false)
+async function publishAI(): Promise<void> {
+	publishing.value = true
+	try {
+		await call('lms.lms.ai.api.publish_ai_course', {
+			course: props.courseName,
+		})
+		toast.success(__('Published'))
+		// The settings form's copy shows it published too.
+		takeFromServer(form.resource, { published: 1 })
+		course.reload()
+	} catch (err) {
+		toast.error(resourceErrorMessage(err))
+	} finally {
+		publishing.value = false
+	}
+}
+
+const tabs = computed<DetailTab[]>(() =>
+	builtWithAI.value
+		? aiTabs()
+		: [
+				{
+					key: 'overview',
+					label: __('Overview'),
+					component: markRaw(CourseOverview),
+					icon: 'lucide-list',
+					when: isAdmin.value,
+					flow: true,
+					rendersHeading: true,
+				},
+				{
+					key: 'editor',
+					label: __('Content'),
+					component: markRaw(CourseEditor),
+					icon: 'lucide-book-open',
+					when: isAdmin.value,
+				},
+				{
+					key: 'dashboard',
+					label: __('Dashboard'),
+					component: markRaw(CourseDashboard),
+					icon: 'lucide-trending-up',
+					when: isAdmin.value,
+				},
+				{
+					key: 'settings',
+					label: __('Settings'),
+					component: markRaw(CourseForm),
+					icon: 'lucide-sliders-horizontal',
+					when: isAdmin.value,
+					flow: true,
+				},
+		  ]
+)
+
+watch(course, async () => {
+	// An AI course seen here that comes back empty may have been renamed: the page follows it
+	// there. Otherwise, such as for an editor who removed themselves, it leaves as before.
+	if (
+		wasBuiltWithAI.value &&
+		UNTITLED_COURSE.test(props.courseName) &&
+		!isAICourse.value
+	) {
+		checkingRename.value = true
+		const now = await call('lms.lms.ai.api.current_course_name', {
+			course: props.courseName,
+		}).catch(() => null)
+		if (now?.name && now.name !== props.courseName)
+			return moveToRenamedCourse(props.courseName, now.name, form)
+		checkingRename.value = false
+	}
 	if (
 		!isAdmin.value &&
 		!course.data?.membership &&
@@ -413,6 +542,49 @@ const isAdmin = computed<boolean>(() => {
 })
 
 const form = useCourseForm(props.courseName, course, () => isAdmin.value)
+
+// An untitled course is renamed after its title when its plan lands. Whichever tab is open, the
+// page then moves to the new address, with settings still being edited carried there. It asks
+// only while the plan drafts or material is read, the only times a rename comes; the Plan tab
+// says when it starts one.
+let renameTimer: ReturnType<typeof setTimeout> | null = null
+// Once seen as an AI course: a reload by the old name after the rename finds nothing, and the page
+// must still follow the course rather than fall back to a plain one.
+const wasBuiltWithAI = ref(false)
+const watchForRename = (delay = 5000) => {
+	if (renameTimer) clearTimeout(renameTimer)
+	renameTimer = null
+	if (!wasBuiltWithAI.value || !UNTITLED_COURSE.test(props.courseName)) return
+	renameTimer = setTimeout(async () => {
+		let refused = false
+		const now = await call('lms.lms.ai.api.current_course_name', {
+			course: props.courseName,
+		}).catch((err: { exc_type?: string }) => {
+			// The server answered no, such as to someone no longer on the course: no use asking again.
+			refused = Boolean(err?.exc_type)
+			return null
+		})
+		if (now?.name && now.name !== props.courseName)
+			return moveToRenamedCourse(props.courseName, now.name, form)
+		if (!refused && (!now || now.busy)) watchForRename()
+	}, delay)
+}
+watch(
+	isAICourse,
+	(now) => {
+		if (now) wasBuiltWithAI.value = true
+		// The course came back empty by its name, from any reload: it was renamed, so ask at once.
+		watchForRename(now ? 5000 : 0)
+	},
+	{ immediate: true }
+)
+const onCourseBusy = () => watchForRename()
+window.addEventListener(COURSE_BUSY, onCourseBusy)
+onBeforeUnmount(() => {
+	if (renameTimer) clearTimeout(renameTimer)
+	window.removeEventListener(COURSE_BUSY, onCourseBusy)
+})
+const { isExampleCourse } = useExamples(() => isAdmin.value)
 useUnsavedChangesGuard({ ...unsavedChangesOf(form), param: 'courseName' })
 const actions = useCourseActions(course)
 provide(COURSE_ACTIONS, actions)
@@ -440,7 +612,9 @@ async function openStudentView(): Promise<void> {
 watch(studentView, () => course.reload())
 
 const isFormTab = (key?: string): boolean =>
-	isAdmin.value && (key === 'overview' || key === 'settings')
+	isAdmin.value &&
+	(key === 'overview' || key === 'settings') &&
+	!(builtWithAI.value && key === 'overview')
 
 useKeyboardShortcuts({
 	active: () =>
