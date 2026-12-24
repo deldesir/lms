@@ -8,7 +8,7 @@
 				<CardLink :to="to">{{ batch.title }}</CardLink>
 			</h3>
 			<CardInstructors
-				v-if="!batch.category"
+				v-if="!batch.category && !batch.example"
 				class="shrink-0"
 				:instructors="batch.instructors"
 			/>
@@ -19,13 +19,22 @@
 
 		<!-- First visually, after the title in reading and tab order. -->
 		<div
-			v-if="batch.category"
+			v-if="batch.category || batch.example"
 			class="order-first flex min-h-6 items-center justify-between gap-2"
 		>
-			<span
-				class="truncate text-2xs-medium uppercase tracking-wide text-ink-gray-6"
-			>
-				{{ batch.category }}
+			<span class="flex min-w-0 items-center gap-1.5">
+				<Badge
+					v-if="batch.example"
+					theme="gray"
+					size="sm"
+					:label="__('Example')"
+				/>
+				<span
+					v-if="batch.category"
+					class="truncate text-2xs-medium uppercase tracking-wide text-ink-gray-6"
+				>
+					{{ batch.category }}
+				</span>
 			</span>
 			<CardInstructors :instructors="batch.instructors" />
 		</div>
@@ -103,17 +112,17 @@
 			</template>
 		</Tooltip>
 
-		<div class="mt-auto flex items-center gap-2 pt-4">
+		<div
+			v-if="status || batch.paid_batch"
+			class="mt-auto flex items-center gap-2 pt-4"
+		>
 			<Badge v-if="status" :theme="status.theme" :label="status.label" />
+			<!-- Only a price is worth showing; a batch with none is free. -->
 			<span
-				class="ms-auto shrink-0"
-				:class="
-					batch.paid_batch
-						? 'text-sm-semibold text-ink-gray-9'
-						: 'text-p-sm text-ink-gray-7'
-				"
+				v-if="batch.paid_batch"
+				class="ms-auto shrink-0 text-sm-semibold text-ink-gray-9"
 			>
-				{{ batch.paid_batch ? batch.price : __('Free') }}
+				{{ batch.price }}
 			</span>
 		</div>
 	</article>
@@ -139,6 +148,9 @@ const props = defineProps({
 	},
 })
 
+/** At most this many seats left is worth showing on the card. */
+const FEW_SEATS = 5
+
 const closesLabel = computed(() =>
 	enrollmentClosesLabel(props.batch.enrollment_closes_on)
 )
@@ -159,6 +171,7 @@ const status = computed(() => {
 	if (is_enrolled) return { theme: 'green', label: __('Enrolled') }
 	if (!seat_count) return null
 	if (seats_left <= 0) return { theme: 'red', label: __('Sold out') }
+	if (seats_left > FEW_SEATS) return null
 	return {
 		theme: 'amber',
 		label:

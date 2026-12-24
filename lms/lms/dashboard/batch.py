@@ -20,7 +20,7 @@ from frappe.utils import (
 )
 from pypika import functions as fn
 
-from lms.lms.analytics_report import IMAGE_STUDENTS, report_html, report_preview, send_analytics
+from lms.lms.analytics_report import report_image_html, report_preview, send_analytics
 from lms.lms.dashboard.common import (
 	ANALYTICS_PREVIEW_FORMATS,
 	DELTA_WINDOW_DAYS,
@@ -241,23 +241,9 @@ def get_batch_students(
 	total = query.select(fn.Count(Enrollment.name)).run()[0][0]
 	rows = _newest_first(query.select(*fields), Enrollment).limit(page_length).offset(start).run(as_dict=True)
 	progress = _course_progress_by_member(context, [row.member for row in rows])
-	certificate_courses = dict(
-		frappe.get_all(
-			"LMS Certificate",
-			{"name": ["in", [row.certificate for row in rows if row.certificate] or [""]]},
-			["name", "course"],
-			as_list=True,
-		)
-	)
 	return {
 		"total": cint(total),
-		"rows": [
-			{
-				**_batch_student_row(row, context, progress),
-				"certificate_course": certificate_courses.get(row.certificate),
-			}
-			for row in rows
-		],
+		"rows": [_batch_student_row(row, context, progress) for row in rows],
 	}
 
 
@@ -366,7 +352,7 @@ def get_batch_analytics_report(batch: str, from_date: str | None = None, to_date
 	"""The batch's analytics report as HTML, for the browser to draw as an image."""
 	context = _batch_dashboard_context(batch)
 	window = _validate_time_frame(from_date, to_date)
-	return report_html(_batch_analytics(context, window), IMAGE_STUDENTS)
+	return report_image_html(_batch_analytics(context, window))
 
 
 @frappe.whitelist(methods=["GET"])
@@ -804,7 +790,7 @@ def _student_evaluation(batch: str, member: str) -> dict:
 		{"batch_name": batch, "member": member, "status": ["in", ["Pass", "Fail"]]},
 		["status", "date", "evaluator_name"],
 		as_dict=True,
-		order_by="date desc",
+		order_by="date desc, start_time desc",
 	)
 	certificate = frappe.db.get_value(
 		"LMS Certificate",

@@ -52,7 +52,11 @@ vi.mock('@/stores/session', () => ({
 	}),
 }))
 vi.mock('@/components/Setup/SetupInvite.vue', () => ({
-	default: defineComponent({ setup: () => () => h('div') }),
+	default: defineComponent({
+		name: 'SetupInvite',
+		emits: ['typing', 'invitees'],
+		setup: () => () => h('div'),
+	}),
 }))
 vi.mock('vue-router', () => ({
 	useRouter: () => ({
@@ -174,10 +178,7 @@ describe('Setup', () => {
 		expect(callMock).toHaveBeenCalledWith('lms.lms.onboarding.save_setup', {
 			first_goal: 'Onboard my existing learners',
 		})
-		expect(localStorage.getItem('lmsFirstGoal')).toBe(
-			'Onboard my existing learners',
-		)
-		// In the app, not a full load: the sidebar that builds the checklist mounts with it.
+		// In the app, not a full load.
 		expect(replaceMock).toHaveBeenCalledWith({ name: 'Batches' })
 		expect(window.location.href).toBe('')
 	})
@@ -200,7 +201,6 @@ describe('Setup', () => {
 		)
 		expect(window.location.href).toBe('')
 		expect(replaceMock).not.toHaveBeenCalled()
-		expect(localStorage.getItem('lmsFirstGoal')).toBeNull()
 		expect(callMock).not.toHaveBeenCalledWith(
 			'lms.lms.api.capture_user_persona',
 			expect.anything(),
@@ -266,6 +266,28 @@ describe('Setup', () => {
 		} finally {
 			shownType = null
 		}
+	})
+
+	it('keeps the Users dialog closed once setup hands over, whatever the invite rows send', async () => {
+		shownType = 'invite'
+		const wrapper = await mountPage()
+		const invite = wrapper.findComponent({ name: 'SetupInvite' })
+		const page = wrapper.vm as unknown as {
+			inviteTyped: boolean
+			invitees: unknown[]
+			closeSettings: () => Promise<void> | undefined
+		}
+		invite.vm.$emit('typing', true)
+		expect(page.inviteTyped).toBe(true)
+
+		await page.closeSettings()
+		expect(page.inviteTyped).toBe(false)
+		// A late click in the rows, while the landing page still loads.
+		invite.vm.$emit('typing', true)
+		invite.vm.$emit('invitees', [{ email: 'a@example.com', role: 'LMS Student' }])
+		expect(page.inviteTyped).toBe(false)
+		expect(page.invitees).toEqual([])
+		shownType = null
 	})
 
 	it('fills the list the landing page reuses, so it opens without loading cards', async () => {

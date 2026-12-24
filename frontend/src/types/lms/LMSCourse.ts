@@ -45,6 +45,8 @@ export interface LMSCourse {
 	enable_certification?: 0 | 1
 	/**	Evaluation : Check	*/
 	evaluation?: 0 | 1
+	/**	Maximum Evaluations : Int	*/
+	max_evaluations?: number
 	/**	Related Courses : Table - Related Courses	*/
 	related_courses?: RelatedCourses[]
 	/**	Status : Select	*/
@@ -95,4 +97,12 @@ export interface LMSCourse {
 	timezone?: string
 	/**	Notification Sent : Check	*/
 	notification_sent?: 0 | 1
+	/**	Built With AI : Check	*/
+	built_with_ai?: 0 | 1
+	/**	Estimated Minutes : Int	*/
+	estimated_minutes?: number
+	/**	Require a Passing Score : Check	*/
+	require_passing_score?: 0 | 1
+	/**	Passing Score : Percent	*/
+	passing_score?: number
 }

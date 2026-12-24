@@ -5,7 +5,7 @@ import frappe
 from frappe import _
 from frappe.email.doctype.email_template.email_template import get_email_template
 from frappe.model.document import Document
-from frappe.utils import add_days, flt, nowdate
+from frappe.utils import add_days, cint, flt, get_email_address, get_email_addresses, nowdate
 from pypika import functions as fn
 
 from lms.lms.student_view import batch_learners
@@ -147,12 +147,12 @@ def has_paid_later(payment):
 
 def is_batch_sold_out(payment):
 	if payment.payment_for_document_type == "LMS Batch":
-		seat_count = frappe.get_cached_value("LMS Batch", payment.payment_for_document, "seat_count")
+		seat_count = cint(frappe.get_cached_value("LMS Batch", payment.payment_for_document, "seat_count"))
 		number_of_students = frappe.db.count(
 			"LMS Batch Enrollment", batch_learners(payment.payment_for_document)
 		)
 
-		if seat_count <= number_of_students:
+		if seat_count and seat_count <= number_of_students:
 			return True
 
 	return False
@@ -189,8 +189,8 @@ def send_mail(payment):
 	)
 
 	frappe.sendmail(
-		recipients=payment.member,
-		cc=instructors,
+		recipients=get_email_address(payment.member),
+		cc=get_email_addresses(instructors),
 		subject=subject,
 		template=template if not custom_template else None,
 		content=content if custom_template else None,
